@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { test, setupWailsMock, waitForAppReady } from './helpers/wails-mock';
+import { getMockLedger } from './helpers/wails-v3-bridge';
 
 test.describe('Projects Manager & Backup Workflow E2E', () => {
   test.beforeEach(async ({ page }) => {
@@ -50,8 +51,14 @@ test.describe('Projects Manager & Backup Workflow E2E', () => {
 
     // 3. Test Backup tab
     await backupTab.click();
-    const exportBackupBtn = dialog.getByRole('button', { name: /تصدير JSON/ }).first();
-    await expect(exportBackupBtn).toBeVisible();
+    const exportBackupBtn = dialog.getByRole('button', { name: 'تصدير النسخة', exact: true });
+    await expect(exportBackupBtn).toBeEnabled();
+    await exportBackupBtn.click();
+    await expect(page.getByText('تم تصدير النسخة الاحتياطية', { exact: true })).toBeVisible();
+    expect(getMockLedger(page)?.rpc.filter((call) => call.name === 'ExportBackupToPath')).toEqual([
+      expect.objectContaining({ args: ['grido_backup.grido-backup'] }),
+    ]);
+    await expect(dialog.getByRole('button', { name: 'اختيار ملف', exact: true })).toBeEnabled();
 
     // Close modal via Escape
     await page.keyboard.press('Escape');

@@ -21,14 +21,14 @@ const rendered = vi.hoisted(() => ({
   clip: undefined as ((ctx: CanvasRenderingContext2D) => void) | undefined,
   shapeProps: {} as Record<string, unknown>,
   imageProps: {} as Record<string, unknown>,
-  filterKey: '',
+  sceneKey: undefined as string | number | undefined,
 }));
 vi.mock('@/hooks/use-async-image', () => ({ useAsyncImage: () => [rendered.source] }));
 vi.mock('@/hooks/use-display-image', () => ({ useDisplayImage: () => rendered.source }));
 vi.mock('@/hooks/use-sticker-display-raster', () => ({ useStickerDisplayRaster: () => null }));
 vi.mock('@/hooks/use-filter-cache', () => ({
-  useFilterCache: (options: { filterKey: string }) => {
-    rendered.filterKey = options.filterKey;
+  useFilterCache: (options: { sceneKey?: string | number }) => {
+    rendered.sceneKey = options.sceneKey;
     return vi.fn();
   },
 }));
@@ -318,15 +318,15 @@ describe('FF-03 renderer and shadow path parity', () => {
   it('invalidates filtered corner cache on natural/mask transitions but not between geometric masks', () => {
     const element = image('none');
     const view = mount(element);
-    const naturalKey = rendered.filterKey;
+    const naturalKey = rendered.sceneKey;
     view.rerender(<URLImage {...view.props} element={{ ...element, maskShape: 'circle' }} />);
     expect(rendered.imageProps.cornerRadius).toBe(0);
-    expect(rendered.filterKey).not.toBe(naturalKey);
-    const maskedKey = rendered.filterKey;
+    expect(rendered.sceneKey).not.toBe(naturalKey);
+    const maskedKey = rendered.sceneKey;
     view.rerender(<URLImage {...view.props} element={{ ...element, maskShape: 'arch' }} />);
-    expect(rendered.filterKey).toBe(maskedKey);
+    expect(rendered.sceneKey).toBe(maskedKey);
     view.rerender(<URLImage {...view.props} element={element} />);
-    expect(rendered.filterKey).toBe(naturalKey);
+    expect(rendered.sceneKey).toBe(naturalKey);
     expect(rendered.imageProps.cornerRadius).toBe(40);
     view.unmount();
   });
