@@ -3,183 +3,331 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 
 	"grido/internal/core/domain"
 	"grido/internal/utils"
 )
 
+const (
+	backupJSONLimit         = 50 * 1024 * 1024 // The legacy native IPC and JSON file limit (50 MiB).
+	backupProjectCountLimit = 50000            // Bounds allocations even for exceptionally small input rows.
+)
+
+var errBackupJSONLimit = errors.New("الملف كبير جداً، الحد الأقصى لبيانات المشاريع هو 50 ميغابايت")
+
 type BackupService struct {
 	repo        domain.ProjectRepository
 	licenseRepo domain.LicenseRepository
+	mutationMu  sync.Mutex
+}
+
+// BackupImportResult describes committed library changes, not the canvas itself.
+// Affected means the submitted current ID was replaced or removed.
+type BackupImportResult struct {
+	CurrentProjectAffected bool `json:"currentProjectAffected"`
+	Changed                bool `json:"changed"`
 }
 
 func NewBackupService(repo domain.ProjectRepository, licenseRepo domain.LicenseRepository) *BackupService {
 	return &BackupService{repo: repo, licenseRepo: licenseRepo}
 }
 
-// writeBackupJSON هو باني أرشيف النسخ الاحتياطي المشترك الوحيد (الثابت 6: لا
-// ازدواج) — يُستدعى من المسارين: ExportBackup (عبر IPC) وExportBackupToFile
-// (كتابة مباشرة على القرص). يبثّ JSON المشاريع إلى أي io.Writer عنصراً بعنصر
-// بدل بناء الحمولة كاملة في الذاكرة ثم نسخها كسلسلة عبر IPC، والمخرج مطابق
-// بايت-ب-بايت لصيغة json.MarshalIndent(projects, "", "  ") التاريخية حتى تبقى
-// النسخ القديمة قابلة للاستيراد.
-func (s *BackupService) writeBackupJSON(w io.Writer) error {
+type backupLimitWriter struct {
+	io.Writer
+	remaining int64
+	limitErr  error
+}
+
+func (w *backupLimitWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > w.remaining {
+		return 0, w.limitErr
+	}
+	n, err := w.Writer.Write(p)
+	w.remaining -= int64(n)
+	return n, err
+}
+
+func (s *BackupService) backupProjects() ([]domain.Project, error) {
 	projects, err := s.repo.FindAll()
 	if err != nil {
-		return fmt.Errorf("failed to retrieve projects for backup: %w", err)
+		return nil, fmt.Errorf("failed to retrieve projects for backup: %w", err)
 	}
+	return projects, nil
+}
 
-	// توثيق توافق الصيغة التاريخية: nil يُرمَّز "null" والمصفوفة الفارغة "[]"
-	// (len(nil)==0 يدخل الفرع، والفحص الداخلي يفصل ترميز nil عن الفارغة)
+// writeBackupJSON emits the historical MarshalIndent format one row at a time.
+// Even when streaming to disk, do not emit a payload that the reader would refuse.
+func writeBackupJSON(w io.Writer, projects []domain.Project) error {
+	if len(projects) > backupProjectCountLimit {
+		return fmt.Errorf("backup contains too many projects (limit %d)", backupProjectCountLimit)
+	}
+	bounded := &backupLimitWriter{Writer: w, remaining: backupJSONLimit, limitErr: errBackupJSONLimit}
 	if len(projects) == 0 {
 		payload := "[]"
 		if projects == nil {
 			payload = "null"
 		}
-		if _, err := io.WriteString(w, payload); err != nil {
-			return fmt.Errorf("failed to write backup JSON: %w", err)
-		}
-		return nil
+		_, err := io.WriteString(bounded, payload)
+		return err
 	}
-
-	if _, err := io.WriteString(w, "[\n"); err != nil {
-		return fmt.Errorf("failed to write backup JSON: %w", err)
+	if _, err := io.WriteString(bounded, "[\n"); err != nil {
+		return err
 	}
 	for i := range projects {
+		p := &projects[i]
+		// Reject rows whose raw text alone cannot fit before allocating the encoded row.
+		if int64(projectBackupRawSize(p)) > bounded.remaining {
+			return errBackupJSONLimit
+		}
 		if i > 0 {
-			if _, err := io.WriteString(w, ",\n"); err != nil {
-				return fmt.Errorf("failed to write backup JSON: %w", err)
+			if _, err := io.WriteString(bounded, ",\n"); err != nil {
+				return err
 			}
 		}
-		// بادئة "  " على مستوى العنصر تحاكي بالضبط المسافة البادئة التي يطبقها
-		// MarshalIndent على كل عنصر داخل المصفوفة (بادئة السطر الأول تُكتب
-		// يدوياً لأن MarshalIndent يطبق prefix على الأسطر اللاحقة فقط) — كل
-		// عنصر يُرمَّز ويُكتب وحده فلا تتجمع الحمولة كاملة في الذاكرة.
-		if _, err := io.WriteString(w, "  "); err != nil {
-			return fmt.Errorf("failed to write backup JSON: %w", err)
+		if _, err := io.WriteString(bounded, "  "); err != nil {
+			return err
 		}
-		element, err := json.MarshalIndent(projects[i], "  ", "  ")
+		element, err := json.MarshalIndent(p, "  ", "  ")
 		if err != nil {
-			return fmt.Errorf("failed to marshal project %q to JSON: %w", projects[i].ID, err)
+			return fmt.Errorf("failed to marshal project %q to JSON: %w", p.ID, err)
 		}
-		if _, err := w.Write(element); err != nil {
-			return fmt.Errorf("failed to write backup JSON: %w", err)
+		if _, err := bounded.Write(element); err != nil {
+			return err
 		}
 	}
-	if _, err := io.WriteString(w, "\n]"); err != nil {
-		return fmt.Errorf("failed to write backup JSON: %w", err)
-	}
-	return nil
+	_, err := io.WriteString(bounded, "\n]")
+	return err
 }
 
-// ExportBackup retrieves all projects and returns them serialized in JSON format.
-// عقد IPC قائم يُحتفظ به لتوافق الربطات الحالية — الواجهة ستنقل استدعاءها
-// لاحقاً إلى ExportBackupToFile.
+func projectBackupRawSize(p *domain.Project) int {
+	size := len(p.ID) + len(p.Name) + len(p.Mode) + len(p.BackgroundColor) + len(p.BackgroundGradientColor2) +
+		len(p.GridColor) + len(p.GridType) + len(p.ColumnsColor) + len(p.CollageStrokeColor) + len(p.RulerUnit) +
+		len(p.CutShapeType) + len(p.CreatedAtStr) + len(p.UpdatedAtStr)
+	for _, field := range backupProjectFields(p) {
+		size += len(*field.value)
+	}
+	return size
+}
+
+// ExportBackup returns the bounded legacy JSON format for compatibility.
 func (s *BackupService) ExportBackup() (string, error) {
+	projects, err := s.backupProjects()
+	if err != nil {
+		return "", err
+	}
 	var buf bytes.Buffer
-	if err := s.writeBackupJSON(&buf); err != nil {
+	if err := writeBackupJSON(&buf, projects); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
 }
 
-// ExportBackupToFile يكتب أرشيف النسخ الاحتياطي (نفس صيغة ExportBackup بايت-ب-بايت)
-// مباشرة إلى المسار المطلوب بكتابة أذرعية عبر utils.CreateAtomic (ملف مؤقت
-// .tmp + f.Sync ثم os.Rename — الثابت 3) دون تحميل الحمولة كسلسلة كاملة أو
-// إعادتها عبر IPC: يُبثّ JSON متدفقاً إلى الملف المؤقت عبر باني الأرشيف
-// المشترك writeBackupJSON، وأي فشل يحذف الملف المؤقت (defer Abort) ولا يمس
-// الملف الهدف القائم.
+// ExportBackupToFile atomically writes the same bounded JSON as ExportBackup.
 func (s *BackupService) ExportBackupToFile(filePath string) error {
-	if strings.TrimSpace(filePath) == "" {
-		return fmt.Errorf("backup export path is empty")
-	}
-
-	atomicFile, err := utils.CreateAtomic(filePath, 0o644)
+	projects, err := s.backupProjects()
 	if err != nil {
 		return err
 	}
-	defer atomicFile.Abort() // no-op بعد Commit؛ يحذف الملف المؤقت عند أي فشل
-
-	if err := s.writeBackupJSON(atomicFile); err != nil {
-		return err
-	}
-	return atomicFile.Commit()
+	return writeAtomicBackup(filePath, func(w io.Writer) error { return writeBackupJSON(w, projects) })
 }
 
-// ImportBackup deserializes the backup JSON and saves projects to database
-func (s *BackupService) ImportBackup(jsonData string, mode string) error {
-	// Prevent excessively large payloads (e.g. > 50MB)
-	if len(jsonData) > 50*1024*1024 {
-		return fmt.Errorf("الملف كبير جداً، الحد الأقصى للاستيراد هو 50 ميغابايت")
+func writeAtomicBackup(path string, write func(io.Writer) error) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("backup export path is empty")
 	}
+	f, err := utils.CreateAtomic(path, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Abort()
+	if err := write(f); err != nil {
+		return err
+	}
+	return f.Commit()
+}
 
+// readBackupJSON streams the array one project at a time. Read one extra byte
+// so a valid prefix, including trailing whitespace, cannot mask oversize data.
+func readBackupJSON(r io.Reader) ([]domain.Project, error) {
+	limited := &io.LimitedReader{R: r, N: backupJSONLimit + 1}
+	decoder := json.NewDecoder(limited)
+	first, err := decoder.Token()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse backup JSON data: %w", err)
+	}
 	var projects []domain.Project
-	// فك متدفق فوق نفس السلسلة — Unmarshal([]byte(...)) كان ينسخ 50MB كاملة
-	decoder := json.NewDecoder(strings.NewReader(jsonData))
-	if err := decoder.Decode(&projects); err != nil {
-		return fmt.Errorf("failed to parse backup JSON data: %w", err)
+	switch first {
+	case nil: // Legacy null represents an absent library, not an empty replacement.
+	case json.Delim('['):
+		projects = []domain.Project{}
+		for decoder.More() {
+			if len(projects) == backupProjectCountLimit {
+				return nil, fmt.Errorf("backup contains too many projects (limit %d)", backupProjectCountLimit)
+			}
+			var project domain.Project
+			if err := decoder.Decode(&project); err != nil {
+				if limited.N == 0 {
+					return nil, errBackupJSONLimit
+				}
+				return nil, fmt.Errorf("failed to parse backup project %d: %w", len(projects)+1, err)
+			}
+			projects = append(projects, project)
+		}
+		if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
+			return nil, fmt.Errorf("backup JSON contains an incomplete project array")
+		}
+	default:
+		return nil, fmt.Errorf("backup JSON must contain a project array or null")
 	}
-	// Decode يقبل أول قيمة فقط؛ لا يجوز استبدال المكتبة ببادئة ملف تالف.
-	if _, err := decoder.Token(); err != io.EOF {
-		return fmt.Errorf("backup JSON must contain exactly one value")
+	_, err = decoder.Token()
+	if limited.N == 0 {
+		return nil, errBackupJSONLimit
 	}
+	if err != io.EOF {
+		if err != nil && !errors.As(err, new(*json.SyntaxError)) {
+			return nil, fmt.Errorf("failed to read backup JSON: %w", err)
+		}
+		return nil, fmt.Errorf("backup JSON must contain exactly one value")
+	}
+	if err := validateBackupProjects(projects); err != nil {
+		return nil, err
+	}
+	return projects, nil
+}
 
+// ImportBackup retains the local-reference semantics of old JSON backups.
+func (s *BackupService) ImportBackup(jsonData string, mode string) error {
+	if len(jsonData) > backupJSONLimit {
+		return errBackupJSONLimit
+	}
+	if err := validateBackupMode(mode); err != nil {
+		return err
+	}
+	projects, err := readBackupJSON(strings.NewReader(jsonData))
+	if err != nil {
+		return err
+	}
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	result, err := s.prepareBackupImport(projects, mode, "")
+	if err != nil || !result.Changed {
+		return err
+	}
+	return s.commitBackupProjects(projects, mode)
+}
+
+// ImportBackupFromPath reads in Go. Legacy JSON does not reinterpret or require
+// its references; .grido-backup archives must be complete and portable.
+func (s *BackupService) ImportBackupFromPath(filePath, mode, currentProjectID string) (BackupImportResult, error) {
+	if err := validateBackupMode(mode); err != nil {
+		return BackupImportResult{}, err
+	}
+	ext := strings.ToLower(filepath.Ext(filePath))
+	if ext != ".json" && ext != ".grido-backup" {
+		return BackupImportResult{}, fmt.Errorf("unsupported backup extension: %q", ext)
+	}
+	f, info, err := openRegularBackupFile(filePath, os.Stat, os.Open)
+	if err != nil {
+		return BackupImportResult{}, fmt.Errorf("open backup file: %w", err)
+	}
+	defer f.Close()
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	if ext == ".grido-backup" {
+		return s.importBackupArchive(f, info.Size(), mode, currentProjectID)
+	}
+	if info.Size() > backupJSONLimit {
+		return BackupImportResult{}, errBackupJSONLimit
+	}
+	projects, err := readBackupJSON(f)
+	if err != nil {
+		return BackupImportResult{}, err
+	}
+	result, err := s.prepareBackupImport(projects, mode, currentProjectID)
+	if err != nil || !result.Changed {
+		return result, err
+	}
+	if err := s.commitBackupProjects(projects, mode); err != nil {
+		return BackupImportResult{}, err
+	}
+	return result, nil
+}
+
+func validateBackupMode(mode string) error {
 	if mode != "merge" && mode != "overwrite" {
 		return fmt.Errorf("invalid backup import mode: %q (expected %q or %q)", mode, "merge", "overwrite")
 	}
-
-	// بعض المصدّرات القديمة أعادت null لمكتبة nil: نقبلها بلا تغيير، لا كأمر
-	// حذف. المصفوفة الصريحة [] تبقى قابلة للاستيراد بوضع overwrite لتفريغها.
-	if projects == nil {
-		return nil
-	}
-	if err := validateBackupProjects(projects); err != nil {
-		return err
-	}
-
-	// Check licensing limits
-	profile, err := s.licenseRepo.Get()
-	isFree := true
-	if err == nil && profile != nil {
-		isFree = !profile.IsEntitled()
-	}
-
-	if isFree {
-		existingCount := 0
-		if mode == "merge" {
-			existingProjects, _ := s.repo.FindAll()
-			uniqueProjects := make(map[string]bool)
-			for _, p := range existingProjects {
-				uniqueProjects[p.ID] = true
-			}
-			for _, p := range projects {
-				uniqueProjects[p.ID] = true
-			}
-			existingCount = len(uniqueProjects)
-		} else {
-			existingCount = len(projects)
-		}
-
-		if existingCount > 3 {
-			return fmt.Errorf("لقد تجاوزت الحد الأقصى للمشاريع في الخطة المجانية (3 مشاريع). يرجى الترقية لباقة Pro للاستيراد")
-		}
-	}
-
-	overwrite := (mode == "overwrite")
-
-	if err := s.repo.ImportProjects(projects, overwrite); err != nil {
-		return fmt.Errorf("failed to import projects to repository: %w", err)
-	}
-
 	return nil
 }
 
-// validateBackupProjects completes validation before either import mode can
-// mutate the library. Keep legacy optional fields and object/array envelopes;
-// do not reinterpret paths, require local files, or impose a newer DTO schema.
+// prepareBackupImport computes the disposition and checks the plan before any
+// managed media or DB writes. The caller returns it only after a successful commit.
+func (s *BackupService) prepareBackupImport(projects []domain.Project, mode, currentID string) (BackupImportResult, error) {
+	if projects == nil || (len(projects) == 0 && mode == "merge") {
+		return BackupImportResult{}, nil
+	}
+	profile, err := s.licenseRepo.Get()
+	isFree := err != nil || profile == nil || !profile.IsEntitled()
+	ids := make(map[string]struct{}, len(projects))
+	for _, p := range projects {
+		ids[p.ID] = struct{}{}
+	}
+	_, affected := ids[currentID]
+	if (isFree && mode == "merge") || (mode == "overwrite" && currentID != "" && !affected) {
+		find := s.repo.FindAll
+		if summaries, ok := s.repo.(interface {
+			FindAllSummaries() ([]domain.Project, error)
+		}); ok {
+			find = summaries.FindAllSummaries
+		}
+		existing, err := find()
+		if err != nil {
+			return BackupImportResult{}, fmt.Errorf("failed to check the current project library: %w", err)
+		}
+		for _, p := range existing {
+			if mode == "merge" {
+				ids[p.ID] = struct{}{}
+			} else if p.ID == currentID {
+				affected = true
+				break
+			}
+		}
+	}
+	if isFree && len(ids) > 3 {
+		return BackupImportResult{}, fmt.Errorf("لقد تجاوزت الحد الأقصى للمشاريع في الخطة المجانية (3 مشاريع). يرجى الترقية لباقة Pro للاستيراد")
+	}
+	return BackupImportResult{CurrentProjectAffected: affected, Changed: true}, nil
+}
+
+func (s *BackupService) commitBackupProjects(projects []domain.Project, mode string) error {
+	if err := s.repo.ImportProjects(projects, mode == "overwrite"); err != nil {
+		return fmt.Errorf("failed to import projects to repository: %w", err)
+	}
+	return nil
+}
+
+type backupProjectField struct {
+	name  string
+	value *domain.JSONText
+}
+
+func backupProjectFields(p *domain.Project) [7]backupProjectField {
+	return [...]backupProjectField{
+		{"elements", &p.Elements}, {"slots", &p.Slots}, {"template", &p.Template},
+		{"collageTemplate", &p.CollageTemplate}, {"printSettings", &p.PrintSettings},
+		{"editorState", &p.EditorState}, {"userGuides", &p.UserGuides},
+	}
+}
+
+// Keep legacy optional fields and object/array envelopes without requiring local
+// files or imposing a newer DTO schema.
 func validateBackupProjects(projects []domain.Project) error {
 	ids := make(map[string]struct{}, len(projects))
 	for i := range projects {
@@ -191,20 +339,8 @@ func validateBackupProjects(projects []domain.Project) error {
 			return fmt.Errorf("backup project %d: duplicate ID %q", i+1, p.ID)
 		}
 		ids[p.ID] = struct{}{}
-
-		for _, field := range []struct {
-			name  string
-			value domain.JSONText
-		}{
-			{"elements", p.Elements},
-			{"slots", p.Slots},
-			{"template", p.Template},
-			{"collageTemplate", p.CollageTemplate},
-			{"printSettings", p.PrintSettings},
-			{"editorState", p.EditorState},
-			{"userGuides", p.UserGuides},
-		} {
-			value := strings.TrimSpace(string(field.value))
+		for _, field := range backupProjectFields(p) {
+			value := strings.TrimSpace(string(*field.value))
 			if value == "" || value == "null" {
 				continue
 			}
@@ -216,8 +352,9 @@ func validateBackupProjects(projects []domain.Project) error {
 	return nil
 }
 
-// ResetLibrary deletes all projects from the database
 func (s *BackupService) ResetLibrary() error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
 	if err := s.repo.ImportProjects([]domain.Project{}, true); err != nil {
 		return fmt.Errorf("failed to clear projects library: %w", err)
 	}

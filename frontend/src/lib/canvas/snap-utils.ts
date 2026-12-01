@@ -47,6 +47,195 @@ export interface GridSnapOptions {
   stepY: number;
 }
 
+interface IndexedSnapTarget {
+  value: number;
+  order: number;
+}
+
+interface AxisSnapIndex {
+  entries: IndexedSnapTarget[];
+  /** Range-minimum tree in coordinate order, keyed by original target order. */
+  firstByRange: IndexedSnapTarget[];
+}
+
+export interface DragSnapIndex {
+  v: AxisSnapIndex;
+  h: AxisSnapIndex;
+  grid?: GridSnapOptions;
+}
+
+function buildAxisSnapIndex(targets: readonly SnapTarget[]): AxisSnapIndex {
+  const entries: IndexedSnapTarget[] = [];
+  const seen = new Set<number>();
+  for (const [order, { value }] of targets.entries()) {
+    if (!Number.isFinite(value) || seen.has(value)) continue;
+    seen.add(value);
+    entries.push({ value, order });
+  }
+  entries.sort((a, b) => a.value - b.value);
+
+  const firstByRange = new Array<IndexedSnapTarget>(entries.length * 2);
+  for (let i = 0; i < entries.length; i++) firstByRange[entries.length + i] = entries[i];
+  for (let i = entries.length - 1; i > 0; i--) {
+    const left = firstByRange[i * 2];
+    const right = firstByRange[i * 2 + 1];
+    firstByRange[i] = left.order < right.order ? left : right;
+  }
+  return { entries, firstByRange };
+}
+
+export function buildDragSnapIndex(
+  vTargets: readonly SnapTarget[],
+  hTargets: readonly SnapTarget[],
+  grid?: GridSnapOptions,
+): DragSnapIndex {
+  return { v: buildAxisSnapIndex(vTargets), h: buildAxisSnapIndex(hTargets), grid };
+}
+
+function lowerBound(start: number, end: number, predicate: (index: number) => boolean): number {
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (predicate(mid)) end = mid;
+    else start = mid + 1;
+  }
+  return start;
+}
+
+function findNearestTarget(
+  { entries, firstByRange }: AxisSnapIndex,
+  edge: number,
+  maxDiff: number,
+): IndexedSnapTarget | undefined {
+  if (!Number.isFinite(edge)) return;
+  const split = lowerBound(0, entries.length, (i) => entries[i].value >= edge);
+  const left = entries[split - 1];
+  const right = entries[split];
+  const leftDiff = left ? edge - left.value : Infinity;
+  const rightDiff = right ? right.value - edge : Infinity;
+  const diff = Math.min(leftDiff, rightDiff);
+  if (!Number.isFinite(diff) || !(diff <= maxDiff)) return;
+
+  // Normally only the two neighbors can tie. Rounded subtraction can also make
+  // distinct coordinates on one side equally close; find their range and take
+  // the first source target without scanning the tied entries.
+  const start =
+    leftDiff !== diff
+      ? split
+      : split > 1 && edge - entries[split - 2].value === diff
+        ? lowerBound(0, split, (i) => edge - entries[i].value <= diff)
+        : split - 1;
+  const end =
+    rightDiff !== diff
+      ? split
+      : split + 1 < entries.length && entries[split + 1].value - edge === diff
+        ? lowerBound(split, entries.length, (i) => entries[i].value - edge > diff)
+        : split + 1;
+
+  let first = entries[start];
+  if (end === start + 1) return first;
+  for (let l = start + entries.length, r = end + entries.length; l < r;) {
+    if (l % 2 === 1) {
+      const entry = firstByRange[l++];
+      if (entry.order < first.order) first = entry;
+    }
+    if (r % 2 === 1) {
+      const entry = firstByRange[--r];
+      if (entry.order < first.order) first = entry;
+    }
+    l = Math.floor(l / 2);
+    r = Math.floor(r / 2);
+  }
+  return first;
+}
+
+function getMoveAxisSnap(
+  position: number,
+  size: number,
+  targets: SnapTarget[] | AxisSnapIndex,
+  threshold: number,
+  step = 0,
+) {
+  const offsets = [0, size / 2, size];
+  const edges = [position, position + offsets[1], position + size];
+  let bestDiff = threshold;
+  let bestCoord = -1;
+  let snapped = position;
+
+  // Grid competes first, in edge order, and wins ties against static targets.
+  if (step > 0) {
+    for (let i = 0; i < edges.length; i++) {
+      const line = Math.round(edges[i] / step) * step;
+      const diff = Math.abs(edges[i] - line);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestCoord = line;
+        snapped = line - offsets[i];
+      }
+    }
+  }
+
+  if (Array.isArray(targets)) {
+    for (const { value } of targets) {
+      for (let i = 0; i < edges.length; i++) {
+        const diff = Math.abs(edges[i] - value);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestCoord = value;
+          snapped = value - offsets[i];
+        }
+      }
+    }
+  } else {
+    let bestOrder = -1;
+    for (let i = 0; i < edges.length; i++) {
+      const target = findNearestTarget(targets, edges[i], bestDiff);
+      if (!target) continue;
+      const diff = Math.abs(edges[i] - target.value);
+      // The old scan visited targets first, then their start/center/end edges.
+      // Visiting edges in order preserves the secondary tie-breaker here.
+      if (diff < bestDiff || (diff === bestDiff && target.order < bestOrder)) {
+        bestDiff = diff;
+        bestOrder = target.order;
+        bestCoord = target.value;
+        snapped = target.value - offsets[i];
+      }
+    }
+  }
+  return { position: snapped, coord: bestCoord };
+}
+
+function getMoveSnapPositions(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  vTargets: SnapTarget[] | AxisSnapIndex,
+  hTargets: SnapTarget[] | AxisSnapIndex,
+  thresholdX: number,
+  thresholdY: number,
+  grid?: GridSnapOptions,
+): SnapResult {
+  const v = getMoveAxisSnap(x, w, vTargets, thresholdX, grid?.stepX);
+  const hAxis = getMoveAxisSnap(y, h, hTargets, thresholdY, grid?.stepY);
+  const guides: SnapGuide[] = [];
+  if (v.coord !== -1) guides.push({ type: 'v', coord: v.coord });
+  if (hAxis.coord !== -1) guides.push({ type: 'h', coord: hAxis.coord });
+  return { x: v.position, y: hAxis.position, w, h, guides };
+}
+
+/** Query the gesture's static targets in O(log n) per edge. */
+export function getDragSnapPositions(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  index: DragSnapIndex,
+  thresholdX: number,
+  thresholdY: number,
+): SnapResult {
+  return getMoveSnapPositions(x, y, w, h, index.v, index.h, thresholdX, thresholdY, index.grid);
+}
+
 export function getSnapPositionsWithTargets(
   x: number,
   y: number,
@@ -65,95 +254,8 @@ export function getSnapPositionsWithTargets(
   let snappedW = w;
   let snappedH = h;
 
-  // Snapping logic when MOVING
   if (!resizeHandle) {
-    // 1. Move Snap X — الشبكة تُنافس رياضياً O(1) مع الأهداف الخطية
-    let minDiffX = thresholdX;
-    let bestVTarget = -1;
-
-    if (grid && grid.stepX > 0) {
-      for (const edge of [x, x + w / 2, x + w]) {
-        const k = Math.round(edge / grid.stepX);
-        const line = k * grid.stepX;
-        const diff = Math.abs(edge - line);
-        if (diff < minDiffX) {
-          minDiffX = diff;
-          snappedX = line - (edge === x ? 0 : edge === x + w / 2 ? w / 2 : w);
-          bestVTarget = line;
-        }
-      }
-    }
-
-    for (const target of vTargets) {
-      // Check left edge
-      const diffLeft = Math.abs(x - target.value);
-      if (diffLeft < minDiffX) {
-        minDiffX = diffLeft;
-        snappedX = target.value;
-        bestVTarget = target.value;
-      }
-      // Check center
-      const diffCenter = Math.abs(x + w / 2 - target.value);
-      if (diffCenter < minDiffX) {
-        minDiffX = diffCenter;
-        snappedX = target.value - w / 2;
-        bestVTarget = target.value;
-      }
-      // Check right edge
-      const diffRight = Math.abs(x + w - target.value);
-      if (diffRight < minDiffX) {
-        minDiffX = diffRight;
-        snappedX = target.value - w;
-        bestVTarget = target.value;
-      }
-    }
-    if (bestVTarget !== -1) {
-      guides.push({ type: 'v', coord: bestVTarget });
-    }
-
-    // 2. Move Snap Y — الشبكة تُنافس رياضياً O(1) مع الأهداف الخطية
-    let minDiffY = thresholdY;
-    let bestHTarget = -1;
-
-    if (grid && grid.stepY > 0) {
-      for (const edge of [y, y + h / 2, y + h]) {
-        const k = Math.round(edge / grid.stepY);
-        const line = k * grid.stepY;
-        const diff = Math.abs(edge - line);
-        if (diff < minDiffY) {
-          minDiffY = diff;
-          snappedY = line - (edge === y ? 0 : edge === y + h / 2 ? h / 2 : h);
-          bestHTarget = line;
-        }
-      }
-    }
-
-    for (const target of hTargets) {
-      // Check top edge
-      const diffTop = Math.abs(y - target.value);
-      if (diffTop < minDiffY) {
-        minDiffY = diffTop;
-        snappedY = target.value;
-        bestHTarget = target.value;
-      }
-      // Check center
-      const diffCenter = Math.abs(y + h / 2 - target.value);
-      if (diffCenter < minDiffY) {
-        minDiffY = diffCenter;
-        snappedY = target.value - h / 2;
-        bestHTarget = target.value;
-      }
-      // Check bottom edge
-      const diffBottom = Math.abs(y + h - target.value);
-      if (diffBottom < minDiffY) {
-        minDiffY = diffBottom;
-        snappedY = target.value - h;
-        bestHTarget = target.value;
-      }
-    }
-    if (bestHTarget !== -1) {
-      guides.push({ type: 'h', coord: bestHTarget });
-    }
+    return getMoveSnapPositions(x, y, w, h, vTargets, hTargets, thresholdX, thresholdY, grid);
   }
   // Snapping logic when RESIZING
   else {

@@ -113,6 +113,7 @@ type PrintersResult struct {
 
 // DirectPrintRequest طلب طباعة مباشرة للمهمة إلى طابعة معينة عبر Win32 GDI Spooler
 type DirectPrintRequest struct {
+	JobID         string  `json:"jobId,omitempty"`
 	PrinterName   string  `json:"printerName"`
 	FilePath      string  `json:"filePath"`
 	JobTitle      string  `json:"jobTitle,omitempty"`

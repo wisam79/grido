@@ -1,17 +1,29 @@
-import { lazy, Suspense, useState } from 'react';
+import { Component, lazy, Suspense, useRef, useState } from 'react';
 
 import { CrashRecoveryDialog } from '@/components/crash-recovery-dialog';
 import { KeyboardShortcutsDialog } from '@/components/editor/dialogs/keyboard-shortcuts-dialog';
 import { StickerStudioHost } from '@/components/editor/dialogs/sticker-studio-host';
-import { ErrorBoundary } from '@/components/error-boundary';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   notifyFreeformTemplateSaved,
   setFreeformDialogOpen,
   useFreeformDialogState,
 } from '@/features/freeform-collage/lib/freeform-dialog-state';
+import { isModalActive } from '@/hooks/use-keyboard-shortcuts';
+import { createLogger } from '@/lib/logger';
 
 import type { CrashReport } from '@bindings/grido/internal/service/models';
+import type { ErrorInfo, ReactNode, RefObject } from 'react';
+
+const log = createLogger('AppDialogsHost');
 
 const ExportDialog = lazy(() =>
   import('@/components/editor/dialogs/export-dialog').then((module) => ({
@@ -33,24 +45,100 @@ const FreeformCollageModal = lazy(() =>
   })),
 );
 
-/** هيكل تحميل بسيط يُعرض أثناء تفكيك الحوارات الكسولة (تصدير/طباعة) */
-export function DialogLazyFallback() {
+interface LazyDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+/** Keep the workspace modal while its dialog chunk is pending or unavailable. */
+export function DialogLazyFallback({
+  open,
+  onOpenChange,
+  openerRef,
+  failed = false,
+}: LazyDialogProps & { openerRef: RefObject<HTMLElement | null>; failed?: boolean }) {
+  const title = failed ? 'تعذّر تحميل النافذة' : 'جاري التحميل ...';
   return (
-    <div
-      role="status"
-      aria-label="جاري التحميل ..."
-      className="fixed inset-0 z-(--z-dialog) flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
-    >
-      <div className="w-[min(480px,90vw)] rounded-lg border border-border/60 bg-background/95 p-5 space-y-3 shadow-2xl fluent-specular">
-        <Skeleton className="h-6 w-1/2" />
-        <Skeleton className="h-3 w-3/4" />
-        <div className="grid grid-cols-2 gap-2 pt-2">
-          <Skeleton className="h-16 rounded-md" />
-          <Skeleton className="h-16 rounded-md" />
-        </div>
-        <Skeleton className="h-8 w-full rounded-md" />
-      </div>
-    </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        onOpenAutoFocus={() => {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active !== document.body) openerRef.current = active;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const opener = openerRef.current;
+          // On a successful load, the real dialog owns focus, not the loading shell.
+          if (
+            document.activeElement === document.body &&
+            !isModalActive() &&
+            opener?.isConnected &&
+            !opener.closest('[inert], [hidden], [aria-hidden="true"], :disabled')
+          ) {
+            opener.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <DialogTitle className={failed ? undefined : 'sr-only'}>{title}</DialogTitle>
+        {failed ? (
+          <p role="alert" className="text-sm text-muted-foreground">
+            تعذّر فتح النافذة. أعد تحميل التطبيق للمحاولة مجدداً.
+          </p>
+        ) : (
+          <div role="status" aria-label={title} className="space-y-3">
+            <Skeleton className="h-6 w-1/2" />
+            <Skeleton className="h-3 w-3/4" />
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <Skeleton className="h-16 rounded-md" />
+              <Skeleton className="h-16 rounded-md" />
+            </div>
+            <Skeleton className="h-8 w-full rounded-md" />
+          </div>
+        )}
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">{failed ? 'إغلاق' : 'إلغاء'}</Button>
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+class LazyDialogBoundary extends Component<{ fallback: ReactNode; children: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    log.error('Failed to render a workspace dialog:', error, info.componentStack);
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+function WorkspaceLazyDialog({
+  open,
+  onOpenChange,
+  children,
+}: LazyDialogProps & { children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const openerRef = useRef<HTMLElement | null>(null);
+  // Load on first open, then leave the dialog mounted for its exit animation.
+  if (open && !mounted) setMounted(true);
+  if (!mounted) return null;
+
+  const fallbackProps = { open, onOpenChange, openerRef };
+  return (
+    <LazyDialogBoundary fallback={<DialogLazyFallback {...fallbackProps} failed />}>
+      <Suspense fallback={<DialogLazyFallback {...fallbackProps} />}>{children}</Suspense>
+    </LazyDialogBoundary>
   );
 }
 
@@ -74,51 +162,24 @@ export function AppDialogsHost({
   onDismissCrash,
 }: AppDialogsHostProps) {
   const freeformOpen = useFreeformDialogState((state) => state.open);
-  const [freeformMounted, setFreeformMounted] = useState(freeformOpen);
-  // ضبط حالة مشتقة أثناء التصيير (نمط React المعتمد) بدل setState داخل أثر:
-  // يبقى المكوّن مركّباً بعد أول فتح حتى تُحفظ حركة الإغلاق.
-  if (freeformOpen && !freeformMounted) setFreeformMounted(true);
-
-  // 🚀 نفس نمط freeformMounted للحوارات الثقيلة: كان ExportDialog وPrintDialog
-  // يُركَّبان بمجرد تحميل المنطقة المرخصة رغم open=false فتُطلب حزمهما الكسولة
-  // الفورية عند الإقلاع. يُركَّبان عند أول فتح فقط ويبقيان مركَّبين بعد ذلك
-  // حفاظاً على حركة الإغلاق — بلا تغيير في open/onOpenChange/Boundary/Suspense.
-  const [exportMounted, setExportMounted] = useState(exportOpen);
-  const [printMounted, setPrintMounted] = useState(printOpen);
-  if (exportOpen && !exportMounted) setExportMounted(true);
-  if (printOpen && !printMounted) setPrintMounted(true);
 
   return (
     <>
-      {freeformMounted && (
-        <ErrorBoundary>
-          <Suspense fallback={null}>
-            <FreeformCollageModal
-              open={freeformOpen}
-              onOpenChange={setFreeformDialogOpen}
-              onTemplateSaved={notifyFreeformTemplateSaved}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+      <WorkspaceLazyDialog open={freeformOpen} onOpenChange={setFreeformDialogOpen}>
+        <FreeformCollageModal
+          open={freeformOpen}
+          onOpenChange={setFreeformDialogOpen}
+          onTemplateSaved={notifyFreeformTemplateSaved}
+        />
+      </WorkspaceLazyDialog>
 
-      {/* نافذة التصدير */}
-      {exportMounted && (
-        <ErrorBoundary>
-          <Suspense fallback={exportOpen ? <DialogLazyFallback /> : null}>
-            <ExportDialog open={exportOpen} onOpenChange={onExportOpenChange} />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+      <WorkspaceLazyDialog open={exportOpen} onOpenChange={onExportOpenChange}>
+        <ExportDialog open={exportOpen} onOpenChange={onExportOpenChange} />
+      </WorkspaceLazyDialog>
 
-      {/* نافذة إعدادات الطباعة */}
-      {printMounted && (
-        <ErrorBoundary>
-          <Suspense fallback={printOpen ? <DialogLazyFallback /> : null}>
-            <PrintDialog open={printOpen} onOpenChange={onPrintOpenChange} />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+      <WorkspaceLazyDialog open={printOpen} onOpenChange={onPrintOpenChange}>
+        <PrintDialog open={printOpen} onOpenChange={onPrintOpenChange} />
+      </WorkspaceLazyDialog>
 
       <StickerStudioHost />
       <CrashRecoveryDialog

@@ -35,6 +35,50 @@ func writeTempFile(t *testing.T, data []byte, name string) string {
 // الملف فعلياً (وسوم + شريط مضغوط) لا نوع الصورة المُعاد من مفكّك عام.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// encodeCMYKTIFF collects the streamed encoder output in memory for byte-level
+// tests. Production writes directly to a seekable file via encodeCMYKTIFFToWriter.
+func encodeCMYKTIFF(img *image.CMYK, dpi int) ([]byte, error) {
+	var buf writeSeekBuffer
+	if err := encodeCMYKTIFFToWriter(img, dpi, &buf); err != nil {
+		return nil, err
+	}
+	return buf.b, nil
+}
+
+// writeSeekBuffer is a test-only io.WriteSeeker that lets the encoder append
+// bytes and patch the header by seeking within the bytes already written.
+type writeSeekBuffer struct {
+	b   []byte
+	pos int
+}
+
+func (s *writeSeekBuffer) Write(p []byte) (int, error) {
+	end := s.pos + len(p)
+	if end > len(s.b) {
+		s.b = append(s.b, make([]byte, end-len(s.b))...)
+	}
+	copy(s.b[s.pos:end], p)
+	s.pos = end
+	return len(p), nil
+}
+
+func (s *writeSeekBuffer) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+		s.pos = int(offset)
+	case io.SeekCurrent:
+		s.pos += int(offset)
+	case io.SeekEnd:
+		s.pos = len(s.b) + int(offset)
+	default:
+		return 0, fmt.Errorf("writeSeekBuffer: invalid whence %d", whence)
+	}
+	if s.pos < 0 || s.pos > len(s.b) {
+		return 0, fmt.Errorf("writeSeekBuffer: seek offset %d out of range [0,%d]", s.pos, len(s.b))
+	}
+	return int64(s.pos), nil
+}
+
 // cmykFromTIFFFile يقرأ TIFF بفصل أحبار ويعيد الصورة بقيم CMYK كما كتبها
 // المشفّر حرفياً — x/image/tiff لا يفكّ photometric=5 (UnsupportedError)،
 // فيُقرأ الشريط هنا مباشرةً كمرجع تحقق مستقل عن كود الإنتاج.

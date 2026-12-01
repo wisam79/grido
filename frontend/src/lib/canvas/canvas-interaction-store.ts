@@ -16,7 +16,16 @@ export interface CropSessionActions {
   cancel: () => void;
 }
 
+export interface OriginalImagePreviewHold {
+  kind: 'element' | 'slot';
+  id: string;
+  editedSrc: string;
+  originalSrc: string;
+  session: number;
+}
+
 export interface CanvasInteractionState {
+  originalImagePreview: OriginalImagePreviewHold | null;
   /** هل يتم سحب وتحريك أي عنصر حالياً؟ */
   isDragging: boolean;
   /** هل يتم تحجيم أو تدوير أي عنصر عبر مقابض المحول (Transformer) حالياً؟ */
@@ -38,6 +47,7 @@ export interface CanvasInteractionState {
 }
 
 export const useCanvasInteraction = create<CanvasInteractionState>((set) => ({
+  originalImagePreview: null,
   isDragging: false,
   isTransforming: false,
   activeGuides: [],
@@ -63,6 +73,7 @@ export const useCanvasInteraction = create<CanvasInteractionState>((set) => ({
  */
 export function resetCanvasInteraction(): void {
   useCanvasInteraction.setState({
+    originalImagePreview: null,
     isDragging: false,
     isTransforming: false,
     activeGuides: [],

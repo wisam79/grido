@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 
-import { RemoveBackground, WarmupBgRemoval } from '@bindings/grido/app';
+import { RemoveBackground } from '@bindings/grido/app';
 
 import { commitAiImageResult } from '@/lib/ai/ai-result-commit';
 import { blobToDataUrl } from '@/lib/canvas/canvas-blob';
@@ -130,15 +130,6 @@ interface BgRemovalElement {
 }
 
 type BgRemovalPatch = Partial<BgRemovalElement>;
-
-/**
- * ⚡ استدعاء مسبق للنموذج في الخلفية (Go Native) أثناء خمول التطبيق لتصفير زمن أول نقرة
- */
-export function warmupBgRemovalWorker() {
-  WarmupBgRemoval().catch((err) => {
-    logger.debug('Warmup skipped:', err);
-  });
-}
 
 /**
  * 🛡️ إلغاء صادق لعزل الخلفية — يعمل من أي مسار استدعاء:

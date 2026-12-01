@@ -4,7 +4,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { SetTaskbarProgress } from '@bindings/grido/app';
 import {
+  CancelPrintJob,
+  CancelSpoolJob,
   ExportPrintSheet,
+  GetDefaultPrinterName,
   PrintNative,
   PrintDirect,
   PollJobStatus,
@@ -64,6 +67,7 @@ vi.mock('@bindings/grido/internal/handlers/printhandler', () => ({
   ExportPrintSheet: vi.fn(() =>
     Promise.resolve({ success: true, filePath: 'C:/mock/sheet.png', htmlDoc: '' }),
   ),
+  GetDefaultPrinterName: vi.fn(() => Promise.resolve('Default Printer')),
   PrintNative: vi.fn(() => Promise.resolve({ success: true })),
   PrintDirect: vi.fn(() =>
     Promise.resolve({ success: true, jobId: 0, status: 'Printed', error: '' }),
@@ -297,11 +301,15 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
         });
         for (const viewportZoom of [0.25, 1, 4]) {
           useEditorStore.setState({ canvasZoom: viewportZoom });
-          await runPrint(context);
+          await runPrint(context, undefined, { directPrint: false });
         }
         expect(mockExportPrintSheet).toHaveBeenCalledTimes(3);
         expect(mockToastWarning).not.toHaveBeenCalled();
-        await runPrint({ ...context, slots: context.slots.map((slot) => ({ ...slot, zoom: 2 })) });
+        await runPrint(
+          { ...context, slots: context.slots.map((slot) => ({ ...slot, zoom: 2 })) },
+          undefined,
+          { directPrint: false },
+        );
         expect(mockExportPrintSheet).toHaveBeenCalledTimes(4);
         expect(mockToastWarning).toHaveBeenCalledWith(expect.stringContaining('≈ 150DPI'));
         expect(cached).not.toHaveBeenCalled();
@@ -497,7 +505,7 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
       teardown.printNativeCalls = mockPrintNative.mock.calls.length;
     });
 
-    const result = await runPrint(makeContext(), onDone);
+    const result = await runPrint(makeContext(), onDone, { directPrint: false });
 
     expect(onDone).toHaveBeenCalledTimes(1);
     // onDone يُنادى بعد نجاح ExportPrintSheet وقبل أي إطلاق لحوار الطباعة
@@ -610,16 +618,29 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
 
   // ─── عقد الطباعة المباشرة (GDI Direct Spooling) ───
 
-  it('يستدعي PrintDirect بطلب spooling كامل ويسلّم onDone عند النجاح (sRGB)', async () => {
+  it('passes the scoped token to PrintDirect and confirms completion only after polling', async () => {
+    vi.useFakeTimers();
     const onDone = vi.fn();
-    await runPrint(makeContext({ printColorSpace: 'sRGB' }), onDone, {
-      directPrint: true,
-      printerName: 'HP LaserJet',
+    mockPrintDirect.mockResolvedValueOnce({ success: true, jobId: 101 } as Awaited<
+      ReturnType<typeof PrintDirect>
+    >);
+    const { result } = renderHook(() => usePrintExport(makeContext({ printColorSpace: 'sRGB' })));
+    let attempt!: Promise<void>;
+    act(() => {
+      attempt = result.current.executePrint(5, onDone, {
+        directPrint: true,
+        printerName: 'HP LaserJet',
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1700);
+      await attempt;
     });
 
     expect(mockPrintDirect).toHaveBeenCalledTimes(1);
     expect(mockPrintDirect).toHaveBeenCalledWith(
       expect.objectContaining({
+        jobId: expect.stringMatching(/^print-direct-/),
         printerName: 'HP LaserJet',
         filePath: 'C:/mock/sheet.png',
         paperWidthMM: 210,
@@ -634,7 +655,9 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
     // النجاح المباشر لا يمر بحوار النظام إطلاقاً
     expect(mockPrintNative).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalledTimes(1);
-    expect(mockToastSuccess).toHaveBeenCalledWith(expect.stringContaining('تم إرسال الورقة بنجاح'));
+    expect(mockToastSuccess).toHaveBeenCalledWith(
+      expect.stringContaining('أبلغ طابور الطباعة بانتهاء المهمة #101'),
+    );
   });
 
   it.each([
@@ -767,7 +790,7 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
     }
   });
 
-  it('يُظهر تنبيه خطأ إذا كشف PollJobStatus عطلاً في المهمة بعد الإرسال', async () => {
+  it('keeps monitoring a recoverable paper-out state until completion', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
     });
@@ -782,55 +805,74 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
         success: false,
         jobId: 99,
         status: 'Out of Paper',
+        code: 'OUT_OF_PAPER',
+        terminal: false,
         error: 'نفد الورق من الدرج الخلفي',
       } as Awaited<ReturnType<typeof PollJobStatus>>);
 
       const { result } = renderHook(() => usePrintExport(makeContext({ printColorSpace: 'sRGB' })));
+      const onDone = vi.fn();
       let attempt!: Promise<void>;
       act(() => {
-        attempt = result.current.executePrint(0, () => {}, {
-          directPrint: true,
-          printerName: 'Canon Pro-1000',
-        });
+        attempt = result.current.executePrint(0, onDone, { printerName: 'Canon Pro-1000' });
       });
-
+      await act(async () => vi.advanceTimersByTimeAsync(1600));
+      expect(mockToastWarning).toHaveBeenCalledWith(
+        expect.stringContaining('نفد الورق من الدرج الخلفي'),
+      );
+      expect(mockToastError).not.toHaveBeenCalled();
+      expect(onDone).not.toHaveBeenCalled();
+      expect(result.current.isExporting).toBe(true);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(20);
         await vi.advanceTimersByTimeAsync(1600);
         await attempt;
       });
-
-      expect(mockToastError).toHaveBeenCalledWith(
-        expect.stringContaining('تعذرت مهمة الطباعة #99: نفد الورق من الدرج الخلفي'),
-      );
+      expect(mockPollJobStatus).toHaveBeenCalledTimes(2);
+      expect(onDone).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('يتعامل بأمان مع استثناءات PrintDirect ويعرض رسالة خطأ صريحة للمستخدم', async () => {
+  it('reports an unknown result instead of retrying when the submitted print reply is lost', async () => {
     mockPrintDirect.mockRejectedValueOnce(new Error('RPC connection closed unexpectedly'));
-
-    await runPrint(makeContext({ printColorSpace: 'sRGB' }), () => {}, {
-      printerName: 'HP LaserJet',
-    });
-
-    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('تعذرت الطباعة'));
-    expect(mockExportPrintSheet).toHaveBeenCalledTimes(1);
-  });
-
-  it('يتعامل مع مهلة PrintDirect بتنبيه خاص ويمنع السقوط التلقائي تفادياً للطباعة المزدوجة', async () => {
     const onDone = vi.fn();
-    mockPrintDirect.mockRejectedValueOnce(new Error('PrintDirect: انتهت المهلة (30 ث)'));
 
     await runPrint(makeContext({ printColorSpace: 'sRGB' }), onDone, {
-      directPrint: true,
       printerName: 'HP LaserJet',
     });
 
     expect(mockToastWarning).toHaveBeenCalledWith(
+      expect.stringContaining('تعذر تأكيد نتيجة إرسال المهمة'),
+    );
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockExportPrintSheet).toHaveBeenCalledTimes(1);
+    expect(mockPrintDirect).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('keeps monitoring the raw submission after the 30-second notice', async () => {
+    vi.useFakeTimers();
+    const reply = deferred<Awaited<ReturnType<typeof PrintDirect>>>();
+    mockPrintDirect.mockReturnValueOnce(reply.promise as ReturnType<typeof PrintDirect>);
+    const onDone = vi.fn();
+    const { result } = renderHook(() => usePrintExport(makeContext({ printColorSpace: 'sRGB' })));
+    let attempt!: Promise<void>;
+    act(() => {
+      attempt = result.current.executePrint(0, onDone, { printerName: 'HP LaserJet' });
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    expect(mockToastWarning).toHaveBeenCalledWith(
       expect.stringContaining('تأخرت الطباعة المباشرة عن المهلة'),
     );
+    expect(onDone).not.toHaveBeenCalled();
+    expect(result.current.isExporting).toBe(true);
+    await act(async () => {
+      reply.resolve({ success: true, jobId: 73 } as Awaited<ReturnType<typeof PrintDirect>>);
+      await vi.advanceTimersByTimeAsync(1700);
+      await attempt;
+    });
+    expect(mockPollJobStatus).toHaveBeenCalledWith('HP LaserJet', 73);
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(mockPrintNative).not.toHaveBeenCalled();
   });
@@ -845,16 +887,18 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
     );
   });
 
-  it('يمرر اسم طابعة فارغاً إذا لم يُحدد في الخيارات لتمكين السقوط للطابعة الافتراضية', async () => {
+  it('pins the default queue before preflight and submission', async () => {
     await runPrint(makeContext({ printColorSpace: 'sRGB' }), () => {}, {
       directPrint: true,
       printerName: '',
     });
 
+    expect(GetDefaultPrinterName).toHaveBeenCalledTimes(1);
+    expect(mockResolvePrinterPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ printerName: 'Default Printer' }),
+    );
     expect(mockPrintDirect).toHaveBeenCalledWith(
-      expect.objectContaining({
-        printerName: '',
-      }),
+      expect.objectContaining({ printerName: 'Default Printer' }),
     );
   });
 
@@ -958,6 +1002,8 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
         success: false,
         jobId: 101,
         status: 'Error',
+        code: 'JOB_ERROR',
+        terminal: true,
         error: 'انحشار في مسار الورق (Paper Jam)',
       } as Awaited<ReturnType<typeof PollJobStatus>>);
 
@@ -1038,7 +1084,7 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
       await waitFor(() => expect(captureStageBlob).toHaveBeenCalledTimes(1));
       act(() => {
         result.current.cancelExport();
-        newAttempt = result.current.executePrint(0, newDone);
+        newAttempt = result.current.executePrint(0, newDone, { directPrint: false });
       });
       await waitFor(() => expect(captureStageBlob).toHaveBeenCalledTimes(2));
       vi.mocked(SetTaskbarProgress).mockClear();
@@ -1092,92 +1138,119 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-  it('يتجاهل نتائج PrintDirect المتأخرة عند استدعاء cancelExport (حماية الجيل والإلغاء)', async () => {
-    let resolveFirstPrint: (val: unknown) => void = () => {};
-    const firstPrintPromise = new Promise((resolve) => {
-      resolveFirstPrint = resolve;
-    });
-
-    mockPrintDirect.mockReturnValueOnce(firstPrintPromise as never);
-
+  it('cancels the pending token and the late exact spool job on the originally resolved default', async () => {
+    const reply = deferred<Awaited<ReturnType<typeof PrintDirect>>>();
+    mockPrintDirect.mockReturnValueOnce(reply.promise as ReturnType<typeof PrintDirect>);
+    vi.mocked(GetDefaultPrinterName).mockResolvedValueOnce('Original Queue');
     const onDone = vi.fn();
-    const { result } = renderHook((props: PrintExportContext) => usePrintExport(props), {
-      initialProps: makeContext({ printColorSpace: 'sRGB' }),
-    });
-
-    // 1. إطلاق المهمة الأولى
+    const { result } = renderHook(() => usePrintExport(makeContext({ printColorSpace: 'sRGB' })));
+    let attempt!: Promise<void>;
     act(() => {
-      void result.current.executePrint(0, onDone, {
-        directPrint: true,
-        printerName: 'Epson 1',
-      });
+      attempt = result.current.executePrint(0, onDone);
     });
-
-    // 2. المستخدم يلغي التصدير أثناء الإرسال
-    act(() => {
-      result.current.cancelExport();
-    });
-
-    // 3. اكتمال المهمة الأولى المتأخرة
+    await waitFor(() => expect(mockPrintDirect).toHaveBeenCalledTimes(1));
+    const submission = mockPrintDirect.mock.calls[0][0];
+    expect(submission.printerName).toBe('Original Queue');
+    expect(submission.jobId).toMatch(/^print-direct-/);
+    expect(submission.jobId).not.toBe(mockExportPrintSheet.mock.calls[0][0].jobId);
+    vi.mocked(GetDefaultPrinterName).mockResolvedValueOnce('New Default');
     await act(async () => {
-      resolveFirstPrint({
-        success: true,
-        jobId: 101,
-        status: 'Spooling',
-        error: '',
-      });
+      result.current.cancelExport();
+      await attempt;
     });
-
-    // النتيجة الملغاة يجب ألا تستدعي onDone ولا تعرض إشعار نجاح
+    expect(CancelPrintJob).toHaveBeenCalledExactlyOnceWith(submission.jobId);
+    expect(CancelSpoolJob).not.toHaveBeenCalled();
+    await act(async () => {
+      reply.resolve({ success: true, jobId: 101 } as Awaited<ReturnType<typeof PrintDirect>>);
+    });
+    expect(CancelSpoolJob).toHaveBeenCalledExactlyOnceWith('Original Queue', 101);
+    expect(GetDefaultPrinterName).toHaveBeenCalledTimes(1);
+    expect(mockPollJobStatus).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
+    vi.mocked(GetDefaultPrinterName).mockReset().mockResolvedValue('Default Printer');
   });
 
-  it('يعتبر JOB_NOT_FOUND بعد نجاح PrintDirect إتماماً وتصفيةً طبيعية من طابور ويندوز بلا خطأ كاذب', async () => {
-    vi.useFakeTimers({
-      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
-    });
+  it('cancels a known spool ID on its pinned queue without reissuing token cancellation', async () => {
+    vi.useFakeTimers();
+    mockPrintDirect.mockResolvedValueOnce({ success: true, jobId: 51 } as Awaited<
+      ReturnType<typeof PrintDirect>
+    >);
+    mockPollJobStatus.mockResolvedValueOnce({ success: false, code: 'PRINTER_OFFLINE' } as Awaited<
+      ReturnType<typeof PollJobStatus>
+    >);
     const onDone = vi.fn();
-    try {
-      mockPrintDirect.mockReset();
-      mockPrintDirect.mockResolvedValueOnce({
-        success: true,
-        jobId: 202,
-        status: 'Spooling',
-        error: '',
-      } as Awaited<ReturnType<typeof PrintDirect>>);
-      mockPollJobStatus.mockReset();
-      mockPollJobStatus.mockResolvedValueOnce({
-        success: false,
-        jobId: 202,
-        status: 'NotFound',
-        code: 'JOB_NOT_FOUND',
-        terminal: true,
-        error: 'job left queue',
-      } as Awaited<ReturnType<typeof PollJobStatus>>);
-
-      const { result } = renderHook(() => usePrintExport(makeContext({ printColorSpace: 'sRGB' })));
-      let attempt!: Promise<void>;
-      act(() => {
-        attempt = result.current.executePrint(0, onDone, {
-          directPrint: true,
-          printerName: 'Epson L805',
-        });
-      });
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20);
-        await vi.advanceTimersByTimeAsync(1600);
-        await attempt;
-      });
-
-      expect(mockToastError).not.toHaveBeenCalled();
-      expect(mockToastSuccess).toHaveBeenCalledWith(expect.stringContaining('المهمة #202'));
-      expect(onDone).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    const { result } = renderHook(() => usePrintExport(makeContext()));
+    let attempt!: Promise<void>;
+    act(() => {
+      attempt = result.current.executePrint(0, onDone);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(mockPollJobStatus).toHaveBeenCalledExactlyOnceWith('Default Printer', 51);
+    await act(async () => {
+      result.current.cancelExport();
+      await attempt;
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(CancelSpoolJob).toHaveBeenCalledExactlyOnceWith('Default Printer', 51);
+    expect(CancelPrintJob).not.toHaveBeenCalled();
+    expect(mockPollJobStatus).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
   });
+
+  it.each(['JOB_NOT_FOUND', 'UNKNOWN_TERMINAL', 'JOB_RETAINED', 'JOB_SENT'])(
+    'reports %s without treating it as completion',
+    async (code) => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+      });
+      const onDone = vi.fn();
+      try {
+        mockPrintDirect.mockReset();
+        mockPrintDirect.mockResolvedValueOnce({
+          success: true,
+          jobId: 202,
+          status: 'Spooling',
+          error: '',
+        } as Awaited<ReturnType<typeof PrintDirect>>);
+        mockPollJobStatus.mockReset();
+        mockPollJobStatus.mockResolvedValueOnce({
+          success: code !== 'JOB_NOT_FOUND',
+          jobId: 202,
+          status: 'Unknown',
+          code,
+          terminal: true,
+          error: 'job left queue',
+        } as Awaited<ReturnType<typeof PollJobStatus>>);
+
+        const { result } = renderHook(() =>
+          usePrintExport(makeContext({ printColorSpace: 'sRGB' })),
+        );
+        let attempt!: Promise<void>;
+        act(() => {
+          attempt = result.current.executePrint(0, onDone, {
+            directPrint: true,
+            printerName: 'Epson L805',
+          });
+        });
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20);
+          await vi.advanceTimersByTimeAsync(1600);
+          await attempt;
+        });
+
+        expect(mockToastError).not.toHaveBeenCalled();
+        expect(mockToastSuccess).not.toHaveBeenCalled();
+        expect(mockToastWarning).toHaveBeenCalledWith(
+          expect.stringContaining('تعذر تأكيد اكتمال المهمة #202'),
+        );
+        expect(onDone).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('في الوضع الحر: صورة تالفة غير مقروءة توقف الطباعة فوراً قبل رفع أي ملصق مُرقّى', async () => {
     const batchSpy = vi.spyOn(imageDimensions, 'resolveBatchImageDimensions').mockResolvedValueOnce(

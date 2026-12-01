@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"archive/zip"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,5 +185,88 @@ func TestBackupHandler_ExportBackupToFile(t *testing.T) {
 		if filepath.Ext(e.Name()) == ".tmp" {
 			t.Errorf("leftover temp file %q after atomic export", e.Name())
 		}
+	}
+}
+
+type testBackupDialogs struct {
+	open, save               string
+	err                      error
+	openFilters, saveFilters []domain.FileFilter
+	defaultName              string
+}
+
+func (d *testBackupDialogs) OpenFileDialog(_ string, filters []domain.FileFilter) (string, error) {
+	d.openFilters = filters
+	return d.open, d.err
+}
+
+func (d *testBackupDialogs) SaveFileDialog(_, name string, filters []domain.FileFilter) (string, error) {
+	d.defaultName, d.saveFilters = name, filters
+	return d.save, d.err
+}
+
+func TestBackupHandler_NativePathWorkflow(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&domain.Project{}, &domain.UserProfile{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewProjectRepository(db)
+	if err := repo.Save(&domain.Project{ID: "first", Name: "Test"}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewBackupHandler(service.NewBackupService(repo, repository.NewLicenseRepository(db)))
+	d := &testBackupDialogs{}
+	h.dialogs = d
+	if path, err := h.PickBackupFile(); path != "" || err != nil {
+		t.Fatalf("cancel pick: %q, %v", path, err)
+	}
+	if len(d.openFilters) != 2 || d.openFilters[0].Pattern != "*.grido-backup" || d.openFilters[1].Pattern != "*.json" {
+		t.Fatalf("picker filters: %+v", d.openFilters)
+	}
+	if path, err := h.ExportBackupToPath("old-default.json"); path != "" || err != nil {
+		t.Fatalf("cancel save: %q, %v", path, err)
+	}
+	if d.defaultName != "old-default.grido-backup" || len(d.saveFilters) != 1 || d.saveFilters[0].Pattern != "*.grido-backup" {
+		t.Fatalf("save picker: %q, %+v", d.defaultName, d.saveFilters)
+	}
+	failed := errors.New("picker unavailable")
+	d.err = failed
+	if _, err := h.PickBackupFile(); !errors.Is(err, failed) {
+		t.Fatalf("picker error: %v", err)
+	}
+	d.err = nil
+	d.save = filepath.Join(t.TempDir(), "saved.grido-backup")
+	if path, err := h.ExportBackupToPath(""); path != d.save || err != nil {
+		t.Fatalf("save path: %q, %v", path, err)
+	}
+	zr, err := zip.OpenReader(d.save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr.Close()
+	d.open = d.save
+	path, err := h.PickBackupFile()
+	if err != nil || path != d.save {
+		t.Fatalf("picker path: %q, %v", path, err)
+	}
+	if result, err := h.ImportBackupFromPath(path, "merge", "first"); err != nil || !result.Changed || !result.CurrentProjectAffected {
+		t.Fatalf("restore result: %+v, %v", result, err)
+	}
+
+	legacy := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(legacy, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := h.ImportBackupFromPath(legacy, "overwrite", "first"); err != nil || result.Changed || result.CurrentProjectAffected {
+		t.Fatalf("legacy null result: %+v, %v", result, err)
+	}
+	if err := os.WriteFile(legacy, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := h.ImportBackupFromPath(legacy, "overwrite", "first"); err != nil || !result.Changed || !result.CurrentProjectAffected {
+		t.Fatalf("empty replacement result: %+v, %v", result, err)
 	}
 }

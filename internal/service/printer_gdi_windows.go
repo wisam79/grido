@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -774,134 +775,53 @@ func findPrinterPaperMatch(pPrinterName *uint16, targetW, targetH float64, borde
 	return best.ID, best.Name, true
 }
 
+// standardPaperCatalog lists the DMPAPER_* forms in first-match order, with
+// portrait dimensions (short side first) in millimeters.
+var standardPaperCatalog = [...]domain.SupportedPaperInfo{
+	{ID: 9, Name: "A4", WidthMM: 210, HeightMM: 297},
+	{ID: 8, Name: "A3", WidthMM: 297, HeightMM: 420},
+	{ID: 11, Name: "A5", WidthMM: 148, HeightMM: 210},
+	{ID: 70, Name: "A6", WidthMM: 105, HeightMM: 148},
+	{ID: 66, Name: "A2", WidthMM: 420, HeightMM: 594},
+	{ID: 1, Name: "Letter", WidthMM: 215.9, HeightMM: 279.4},
+	{ID: 5, Name: "Legal", WidthMM: 215.9, HeightMM: 355.6},
+	{ID: 3, Name: "Tabloid", WidthMM: 279.4, HeightMM: 431.8},
+	{ID: 13, Name: "B5 (JIS)", WidthMM: 182, HeightMM: 257},
+	{ID: 12, Name: "B4 (JIS)", WidthMM: 250, HeightMM: 354},
+	{ID: 88, Name: "B6 (JIS)", WidthMM: 128, HeightMM: 182},
+	{ID: 7, Name: "Executive", WidthMM: 184.15, HeightMM: 266.7},
+	{ID: 43, Name: "Japanese Postcard", WidthMM: 100, HeightMM: 148},
+	{ID: 6, Name: "Statement", WidthMM: 139.7, HeightMM: 215.9},
+	{ID: 16, Name: "10x14", WidthMM: 254, HeightMM: 355.6},
+}
+
 // matchStandardPaper يطابق أبعاد الورقة بالمليمتر مع معرفات قوالب ويندوز القياسية (DMPAPER_*)
 // واسم القالب المقابل بتسامح 1.5 مم لاستيعاب فروق التقريب بين البوصة والمليمتر.
 func matchStandardPaper(w, h float64) (id uint16, formName string) {
+	const toleranceMM = 1.5
 	dimMin := math.Min(w, h)
 	dimMax := math.Max(w, h)
-	near := func(a, b float64) bool {
-		return math.Abs(a-b) <= 1.5
+	for _, paper := range standardPaperCatalog {
+		if math.Abs(dimMin-paper.WidthMM) <= toleranceMM && math.Abs(dimMax-paper.HeightMM) <= toleranceMM {
+			return paper.ID, paper.Name
+		}
 	}
-	switch {
-	case near(dimMin, 210) && near(dimMax, 297):
-		return 9, "A4" // DMPAPER_A4
-	case near(dimMin, 297) && near(dimMax, 420):
-		return 8, "A3" // DMPAPER_A3
-	case near(dimMin, 148) && near(dimMax, 210):
-		return 11, "A5" // DMPAPER_A5
-	case near(dimMin, 105) && near(dimMax, 148):
-		return 70, "A6" // DMPAPER_A6
-	case near(dimMin, 420) && near(dimMax, 594):
-		return 66, "A2" // DMPAPER_A2
-	case near(dimMin, 215.9) && near(dimMax, 279.4):
-		return 1, "Letter" // DMPAPER_LETTER
-	case near(dimMin, 215.9) && near(dimMax, 355.6):
-		return 5, "Legal" // DMPAPER_LEGAL
-	case near(dimMin, 279.4) && near(dimMax, 431.8):
-		return 3, "Tabloid" // DMPAPER_TABLOID
-	case near(dimMin, 182) && near(dimMax, 257):
-		return 13, "B5 (JIS)" // DMPAPER_B5
-	case near(dimMin, 250) && near(dimMax, 354):
-		return 12, "B4 (JIS)" // DMPAPER_B4
-	case near(dimMin, 128) && near(dimMax, 182):
-		return 88, "B6 (JIS)" // DMPAPER_B6_JIS
-	case near(dimMin, 184.15) && near(dimMax, 266.7):
-		return 7, "Executive" // DMPAPER_EXECUTIVE
-	case near(dimMin, 100) && near(dimMax, 148):
-		return 43, "Japanese Postcard" // DMPAPER_JAPANESE_POSTCARD
-	case near(dimMin, 139.7) && near(dimMax, 215.9):
-		return 6, "Statement" // DMPAPER_STATEMENT
-	case near(dimMin, 254) && near(dimMax, 355.6):
-		return 16, "10x14" // DMPAPER_10X14
-	default:
-		return 0, ""
-	}
-}
-
-// matchStandardPaperID يطابق أبعاد الورقة بالمليمتر مع معرفات قوالب ويندوز القياسية (DMPAPER_*)
-// بتسامح 1.5 مم لاستيعاب فروق التقريب بين البوصة والمليمتر.
-func matchStandardPaperID(w, h float64) uint16 {
-	id, _ := matchStandardPaper(w, h)
-	return id
+	return 0, ""
 }
 
 // standardFormNameByID يعيد الاسم القياسي لقالب ويندوز المقابل لمعرف الورق DMPAPER_*
 func standardFormNameByID(id uint16) string {
-	switch id {
-	case 1:
-		return "Letter"
-	case 3:
-		return "Tabloid"
-	case 5:
-		return "Legal"
-	case 6:
-		return "Statement"
-	case 7:
-		return "Executive"
-	case 8:
-		return "A3"
-	case 9:
-		return "A4"
-	case 11:
-		return "A5"
-	case 12:
-		return "B4 (JIS)"
-	case 13:
-		return "B5 (JIS)"
-	case 16:
-		return "10x14"
-	case 43:
-		return "Japanese Postcard"
-	case 66:
-		return "A2"
-	case 70:
-		return "A6"
-	case 88:
-		return "B6 (JIS)"
-	default:
-		return ""
-	}
+	paper, _ := standardPaperInfoByID(id)
+	return paper.Name
 }
 
 func standardPaperInfoByID(id uint16) (domain.SupportedPaperInfo, bool) {
-	var info domain.SupportedPaperInfo
-	info.ID = id
-	info.Name = standardFormNameByID(id)
-	switch id {
-	case 1:
-		info.WidthMM, info.HeightMM = 215.9, 279.4
-	case 3:
-		info.WidthMM, info.HeightMM = 279.4, 431.8
-	case 5:
-		info.WidthMM, info.HeightMM = 215.9, 355.6
-	case 6:
-		info.WidthMM, info.HeightMM = 139.7, 215.9
-	case 7:
-		info.WidthMM, info.HeightMM = 184.15, 266.7
-	case 8:
-		info.WidthMM, info.HeightMM = 297, 420
-	case 9:
-		info.WidthMM, info.HeightMM = 210, 297
-	case 11:
-		info.WidthMM, info.HeightMM = 148, 210
-	case 12:
-		info.WidthMM, info.HeightMM = 250, 354
-	case 13:
-		info.WidthMM, info.HeightMM = 182, 257
-	case 16:
-		info.WidthMM, info.HeightMM = 254, 355.6
-	case 43:
-		info.WidthMM, info.HeightMM = 100, 148
-	case 66:
-		info.WidthMM, info.HeightMM = 420, 594
-	case 70:
-		info.WidthMM, info.HeightMM = 105, 148
-	case 88:
-		info.WidthMM, info.HeightMM = 128, 182
-	default:
-		return domain.SupportedPaperInfo{}, false
+	for _, paper := range standardPaperCatalog {
+		if paper.ID == id {
+			return paper, true
+		}
 	}
-	return info, true
+	return domain.SupportedPaperInfo{}, false
 }
 
 // formNameField يبني حقل DmFormName[32] بإنهاء NUL إلزامي: الحلقة القديمة كانت
@@ -1038,69 +958,46 @@ func orientPaperDimensions(widthMM, heightMM float64, orientation string) (float
 	return widthMM, heightMM
 }
 
-// calculatePrintDestRect يحسب موضع وأبعاد رسم الصورة في سياق الطابعة (GDI):
-// - في وضع Borderless: احتواء (contain) داخل الأبعاد الفيزيائية للورقة وتوسيطها بنسبة الأبعاد،
-// مع منع الإزاحات السالبة نهائياً لحماية أطراف الورقة ورؤوس الصور من القص الميكانيكي.
-// - في الوضع العادي: احتواء وتوسيط (contain) داخل المساحة القابلة للطباعة (Printable Area).
+func containPrintRaster(baseW, baseH, imgW, imgH, dpiX, dpiY int) (int32, int32) {
+	if baseW <= 0 || baseH <= 0 {
+		return 0, 0
+	}
+	if dpiX > 0 && dpiY > 0 && dpiX != dpiY {
+		// A square physical inch occupies different device pixels on each axis.
+		// Convert the source's physical aspect to its aspect in device coordinates.
+		deviceAspect := (float64(imgW) * float64(dpiX)) / (float64(imgH) * float64(dpiY))
+		if float64(baseW) <= float64(baseH)*deviceAspect {
+			return int32(baseW), int32(math.Min(float64(baseH), float64(baseW)/deviceAspect))
+		}
+		return int32(math.Min(float64(baseW), float64(baseH)*deviceAspect)), int32(baseH)
+	}
+	// Keep the original floor/truncation for square pixels or unreported DPI.
+	scale := math.Min(float64(baseW)/float64(imgW), float64(baseH)/float64(imgH))
+	return int32(float64(imgW) * scale), int32(float64(imgH) * scale)
+}
+
+// calculatePrintDestRect centers the raster in the printable area (normal mode)
+// or on the physical sheet (borderless mode, with nonnegative origins).
 func calculatePrintDestRect(metrics deviceMetrics, imgW, imgH int, borderless bool) (destX, destY, destW, destH int32) {
 	if imgW <= 0 || imgH <= 0 {
 		return 0, 0, 0, 0
 	}
+	baseW, baseH := metrics.PrintableWidth, metrics.PrintableHeight
+	originX, originY := 0, 0
 	if borderless {
-		baseW := metrics.PhysicalWidth
-		baseH := metrics.PhysicalHeight
-		originX := -metrics.MarginLeft
-		originY := -metrics.MarginTop
-
-		// صمام أمان في حال عدم إرجاع أبعاد فيزيائية صحيحة من الدرايفر
-		if baseW <= 0 {
-			baseW = metrics.PrintableWidth
-			originX = 0
+		if metrics.PhysicalWidth > 0 {
+			baseW, originX = metrics.PhysicalWidth, -metrics.MarginLeft
 		}
-		if baseH <= 0 {
-			baseH = metrics.PrintableHeight
-			originY = 0
+		if metrics.PhysicalHeight > 0 {
+			baseH, originY = metrics.PhysicalHeight, -metrics.MarginTop
 		}
-
-		if baseW > 0 && baseH > 0 {
-			scaleX := float64(baseW) / float64(imgW)
-			scaleY := float64(baseH) / float64(imgH)
-			scale := scaleX
-			if scaleY < scale {
-				scale = scaleY
-			}
-			destW = int32(math.Floor(float64(imgW) * scale))
-			destH = int32(math.Floor(float64(imgH) * scale))
-			destX = int32(originX + (baseW-int(destW))/2)
-			destY = int32(originY + (baseH-int(destH))/2)
-			// حماية حتمية ضد القص: إحداثيات الرسم في GDI يجب ألا تكون سالبة
-			// لأن سياق الطابعة يقتطع أي بكسل في النطاق السالب بصمت.
-			if destX < 0 {
-				destX = 0
-			}
-			if destY < 0 {
-				destY = 0
-			}
-		}
-		return destX, destY, destW, destH
 	}
-
-	scaleX := float64(metrics.PrintableWidth) / float64(imgW)
-	scaleY := float64(metrics.PrintableHeight) / float64(imgH)
-	scale := scaleX
-	if scaleY < scale {
-		scale = scaleY
+	if baseW <= 0 || baseH <= 0 {
+		return 0, 0, 0, 0
 	}
-	destW = int32(float64(imgW) * scale)
-	destH = int32(float64(imgH) * scale)
-	destX = int32((metrics.PrintableWidth - int(destW)) / 2)
-	destY = int32((metrics.PrintableHeight - int(destH)) / 2)
-	if destX < 0 {
-		destX = 0
-	}
-	if destY < 0 {
-		destY = 0
-	}
+	destW, destH = containPrintRaster(baseW, baseH, imgW, imgH, metrics.DPIX, metrics.DPIY)
+	destX = int32(max(0, originX+(baseW-int(destW))/2))
+	destY = int32(max(0, originY+(baseH-int(destH))/2))
 	return destX, destY, destW, destH
 }
 
@@ -1179,8 +1076,44 @@ func (s *PrintService) ResolvePrinterPlan(req domain.PrinterPlanRequest) (domain
 	return result, nil
 }
 
-// PrintImageDirectGDI يرسل صورة مولدة مباشرة إلى طابعة ويندوز عبر Win32 GDI
-func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32, error) {
+// gdiDocument is the synchronous document seam. Cancellation is checked on
+// the submitting goroutine, never by concurrently operating on its printer DC.
+type gdiDocument struct {
+	startDoc                         func() (int32, error)
+	startPage, draw, endPage, endDoc func() error
+	abortDoc                         func(int32)
+}
+
+func submitGDIDocument(ctx context.Context, doc gdiDocument) (int32, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	jobID, err := doc.startDoc()
+	if err != nil {
+		return 0, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			doc.abortDoc(jobID)
+		}
+	}()
+	for _, stage := range []func() error{doc.startPage, doc.draw, doc.endPage, doc.endDoc} {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if err := stage(); err != nil {
+			return 0, err
+		}
+	}
+	// EndDoc committed. Return the exact spool ID even if cancellation arrived
+	// inside EndDoc; the caller can now target that job in its original queue.
+	committed = true
+	return jobID, nil
+}
+
+// printImageDirectGDI submits an exported raster to the Windows spooler.
+func (s *PrintService) printImageDirectGDI(ctx context.Context, req domain.DirectPrintRequest) (int32, error) {
 	if err := validateDirectPrintRequest(req); err != nil {
 		return 0, err
 	}
@@ -1195,6 +1128,9 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 	}
 
 	// 1. التحقق من المسار وقراءة الصورة
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	cleanPath, err := sanitizePrintFilePath(req.FilePath)
 	if err != nil {
 		return 0, err
@@ -1219,6 +1155,9 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 	if _, err := file.Seek(0, 0); err != nil {
 		return 0, fmt.Errorf("تعذر إعادة تعيين مؤشر الملف: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	img, _, err := image.Decode(file)
 	if err != nil {
 		return 0, fmt.Errorf("تعذر فك تشفير الصورة: %w", err)
@@ -1226,12 +1165,18 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 
 	// 2. تكوين DEVMODE للطابعة المستهدفة. اختيار الورق الصريح يفشل مغلقاً؛
 	// لا يجوز إسقاطه إلى A4 أو إعداد الدرايفر الافتراضي بصمت.
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	devModeBuf, err := configurePrinterDevMode(printerName, req)
 	if err != nil {
 		return 0, err
 	}
 
 	// 3. إنشاء سياق الطابعة CreateDCW
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	pPrinterName, err := windows.UTF16PtrFromString(printerName)
 	if err != nil {
 		return 0, err
@@ -1254,6 +1199,9 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 	imgW := img.Bounds().Dx()
 	imgH := img.Bounds().Dy()
 	destX, destY, destW, destH := calculatePrintDestRect(metrics, imgW, imgH, req.Borderless)
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	dibPixels, bmi := convertToBottomUpDIB(img)
 	if imgW <= 0 || imgH <= 0 || len(dibPixels) == 0 {
 		return 0, fmt.Errorf("صورة الطباعة فارغة (%dx%d)", imgW, imgH)
@@ -1269,29 +1217,6 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 		CbSize:      int32(unsafe.Sizeof(docInfoW{})),
 		LpszDocName: pDocTitle,
 	}
-
-	jobID, _, lastErr := procStartDocW.Call(hdc, uintptr(unsafe.Pointer(&docInfo)))
-	if int32(jobID) <= 0 {
-		return 0, fmt.Errorf("فشل بدء مهمة الطباعة StartDocW: %s", win32ErrText(lastErr))
-	}
-
-	// ضمان إلغاء المستند إذا حدث ذعر أو خطأ قبل الإغلاق
-	completed := false
-	defer func() {
-		if !completed {
-			procAbortDoc.Call(hdc)
-		}
-	}()
-
-	// 6. بدء الصفحة StartPage
-	rPage, _, lastErr := procStartPage.Call(hdc)
-	if int32(rPage) <= 0 {
-		return 0, fmt.Errorf("فشل بدء صفحة الطباعة StartPage: %s", win32ErrText(lastErr))
-	}
-
-	// 7. ضبط نمط التنعيم الفائق HALFTONE وإعادة ضبط الفرشاة
-	procSetStretchBltMode.Call(hdc, uintptr(halfToneMode))
-	procSetBrushOrgEx.Call(hdc, 0, 0, 0)
 
 	// 8. تسجيل تحذير التحجيم الفيزيائي عند الاحتواء داخل هوامش الطابعة
 
@@ -1319,31 +1244,60 @@ func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32
 		}
 	}
 
-	// 9. ضخ بكسلات الصورة عبر StretchDIBits
-	rLines, _, lastErr := procStretchDIBits.Call(
-		hdc,
-		uintptr(destX), uintptr(destY), uintptr(destW), uintptr(destH),
-		0, 0, uintptr(imgW), uintptr(imgH),
-		uintptr(unsafe.Pointer(&dibPixels[0])),
-		uintptr(unsafe.Pointer(&bmi)),
-		uintptr(dibRgbColors),
-		uintptr(srcCopyRop),
-	)
-	if int32(rLines) <= 0 {
-		return 0, fmt.Errorf("فشل رسم بيانات الصورة في الطابعة StretchDIBits: %s", win32ErrText(lastErr))
+	jobID, err := submitGDIDocument(ctx, gdiDocument{
+		startDoc: func() (int32, error) {
+			id, _, callErr := procStartDocW.Call(hdc, uintptr(unsafe.Pointer(&docInfo)))
+			if int32(id) <= 0 {
+				return 0, fmt.Errorf("فشل بدء مهمة الطباعة StartDocW: %s", win32ErrText(callErr))
+			}
+			return int32(id), nil
+		},
+		startPage: func() error {
+			if result, _, callErr := procStartPage.Call(hdc); int32(result) <= 0 {
+				return fmt.Errorf("فشل بدء صفحة الطباعة StartPage: %s", win32ErrText(callErr))
+			}
+			return nil
+		},
+		draw: func() error {
+			procSetStretchBltMode.Call(hdc, uintptr(halfToneMode))
+			procSetBrushOrgEx.Call(hdc, 0, 0, 0)
+			result, _, callErr := procStretchDIBits.Call(
+				hdc,
+				uintptr(destX), uintptr(destY), uintptr(destW), uintptr(destH),
+				0, 0, uintptr(imgW), uintptr(imgH),
+				uintptr(unsafe.Pointer(&dibPixels[0])),
+				uintptr(unsafe.Pointer(&bmi)),
+				uintptr(dibRgbColors),
+				uintptr(srcCopyRop),
+			)
+			if int32(result) <= 0 {
+				return fmt.Errorf("فشل رسم بيانات الصورة في الطابعة StretchDIBits: %s", win32ErrText(callErr))
+			}
+			return nil
+		},
+		endPage: func() error {
+			if result, _, callErr := procEndPage.Call(hdc); int32(result) <= 0 {
+				return fmt.Errorf("فشل إغلاق صفحة الطباعة EndPage: %s", win32ErrText(callErr))
+			}
+			return nil
+		},
+		endDoc: func() error {
+			if result, _, callErr := procEndDoc.Call(hdc); int32(result) <= 0 {
+				return fmt.Errorf("فشل إغلاق مستند الطباعة EndDoc: %s", win32ErrText(callErr))
+			}
+			return nil
+		},
+		abortDoc: func(id int32) {
+			if result, _, _ := procAbortDoc.Call(hdc); int32(result) <= 0 {
+				if err := s.CancelSpoolJob(printerName, id); err != nil {
+					slog.Warn("Failed to abort direct GDI print job", "printer", printerName, "jobID", id, "error", err)
+				}
+			}
+		},
+	})
+	if err != nil {
+		return 0, err
 	}
-
-	// 10. إغلاق الصفحة والمستند — فحص النتيجة إلزامي: فشل EndPage/EndDoc يعني
-	// أن المهمة لم تكتمل في الطابور، و«نجاح» كاذب هنا يمنع مسار الاحتياط.
-	rEndPage, _, lastErr := procEndPage.Call(hdc)
-	if int32(rEndPage) <= 0 {
-		return 0, fmt.Errorf("فشل إغلاق صفحة الطباعة EndPage: %s", win32ErrText(lastErr))
-	}
-	rEndDoc, _, lastErr := procEndDoc.Call(hdc)
-	if int32(rEndDoc) <= 0 {
-		return 0, fmt.Errorf("فشل إغلاق مستند الطباعة EndDoc: %s", win32ErrText(lastErr))
-	}
-	completed = true
 
 	slog.Info("Successfully spooled direct GDI print job",
 		"printer", printerName,
@@ -1565,17 +1519,19 @@ func evaluateJobStatus(statusBits uint32, driverMsg string) spoolJobStatus {
 	}
 	rules := []statusRule{
 		{jobStatusDeleted, "Deleted", "JOB_DELETED", false, true, "تم حذف مهمة الطباعة من الطابور"},
-		{jobStatusError, "Error", "JOB_ERROR", false, true, "أبلغ طابور الطباعة عن خطأ في المهمة"},
+		// Drivers can set ERROR alongside a specific, recoverable condition.
 		{jobStatusPaperout, "Out of Paper", "OUT_OF_PAPER", false, false, "نفد الورق من الطابعة"},
 		{jobStatusOffline, "Printer Offline", "PRINTER_OFFLINE", false, false, "الطابعة غير متصلة"},
 		{jobStatusBlockedDevQ, "Blocked", "JOB_BLOCKED", false, false, "حظر برنامج تشغيل الطابعة مهمة الطباعة"},
 		{jobStatusUserIntervention, "User Intervention Required", "USER_INTERVENTION_REQUIRED", false, false, "تتطلب الطابعة تدخلاً من المستخدم"},
+		{jobStatusError, "Error", "JOB_ERROR", false, true, "أبلغ طابور الطباعة عن خطأ في المهمة"},
 		{jobStatusDeleting, "Deleting", "JOB_DELETING", true, false, ""},
 		{jobStatusPaused, "Paused", "JOB_PAUSED", true, false, ""},
 		{jobStatusRestart, "Restarting", "JOB_RESTARTING", true, false, ""},
 		{jobStatusRenderingLocally, "Rendering", "JOB_RENDERING", true, false, ""},
 		{jobStatusPrinting, "Printing", "PRINTING", true, false, ""},
-		{jobStatusPrinted | jobStatusComplete, "Printed", "COMPLETED", true, true, ""},
+		{jobStatusPrinted, "Printed", "COMPLETED", true, true, ""},
+		{jobStatusComplete, "Sent to printer", "JOB_SENT", true, true, ""},
 		{jobStatusRetained, "Retained", "JOB_RETAINED", true, true, ""},
 		{jobStatusSpooling, "Spooling", "SPOOLING", true, false, ""},
 	}

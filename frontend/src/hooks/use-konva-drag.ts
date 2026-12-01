@@ -10,13 +10,20 @@ import {
   getElementPixelVisualBox,
   getElementVisualBox,
 } from '@/lib/canvas/element-geometry';
-import { getSnapPositionsWithTargets } from '@/lib/canvas/snap-utils';
+import { buildDragSnapIndex, getDragSnapPositions } from '@/lib/canvas/snap-utils';
 import { useEditorStore } from '@/lib/editor-store';
 
-import type { SnapTarget, SnapGuide } from '@/lib/canvas/snap-utils';
+import type { DragSnapIndex, SnapTarget, SnapGuide } from '@/lib/canvas/snap-utils';
 import type { CanvasElement } from '@/lib/editor-store';
 import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
+
+const CANVAS_SNAP_TARGETS: readonly SnapTarget[] = [
+  { value: 0, origin: 'canvas' },
+  { value: 0.5, origin: 'canvas' },
+  { value: 1, origin: 'canvas' },
+];
+const CANVAS_SNAP_INDEX = buildDragSnapIndex(CANVAS_SNAP_TARGETS, CANVAS_SNAP_TARGETS);
 
 interface UseKonvaDragProps {
   element: CanvasElement;
@@ -44,11 +51,7 @@ export function useKonvaDrag({
   getKonvaNode,
   setActiveGuides,
 }: UseKonvaDragProps) {
-  const snapTargetsRef = React.useRef<{
-    vTargets: SnapTarget[];
-    hTargets: SnapTarget[];
-    gridSnap?: { stepX: number; stepY: number };
-  } | null>(null);
+  const dragSnapIndexRef = React.useRef<DragSnapIndex | null>(null);
   const dragStartPositionsRef = React.useRef<Record<string, { x: number; y: number }>>({});
   const dragElementsByIdRef = React.useRef<Map<string, CanvasElement> | null>(null);
   const compositeBoundsOffsetRef = React.useRef<{
@@ -80,16 +83,8 @@ export function useKonvaDrag({
       selectedIds.length > 1 ? new Map(currentElements.map((el) => [el.id, el])) : null;
 
     // 🎯 أهداف المحاذاة المغناطيسية: حواف ومركز مساحة العمل
-    const vTargets: SnapTarget[] = [
-      { value: 0, origin: 'canvas' },
-      { value: 0.5, origin: 'canvas' },
-      { value: 1, origin: 'canvas' },
-    ];
-    const hTargets: SnapTarget[] = [
-      { value: 0, origin: 'canvas' },
-      { value: 0.5, origin: 'canvas' },
-      { value: 1, origin: 'canvas' },
-    ];
+    const vTargets = [...CANVAS_SNAP_TARGETS];
+    const hTargets = [...CANVAS_SNAP_TARGETS];
 
     // حواف ومراكز كافة العناصر الأخرى غير المحددة
     for (const el of currentElements) {
@@ -111,13 +106,12 @@ export function useKonvaDrag({
       }
     }
 
-    // ⚡ محاذاة الشبكة تُحسب رياضياً O(1) في getSnapPositionsWithTargets —
-    // كان هنا حقن حتى 600 خط في مصفوفات البحث الخطي التي تُمسح 60 مرة/ثانية
+    // Grid lines compete mathematically rather than adding to the static target index.
     const gridSnap =
       showGrid && effectiveGridSize > 0 && canvasWidth > 0 && canvasHeight > 0
         ? { stepX: effectiveGridSize / canvasWidth, stepY: effectiveGridSize / canvasHeight }
         : undefined;
-    snapTargetsRef.current = { vTargets, hTargets, gridSnap };
+    dragSnapIndexRef.current = buildDragSnapIndex(vTargets, hTargets, gridSnap);
 
     const startPositions: Record<string, { x: number; y: number }> = {};
     selectedIds.forEach((id) => {
@@ -263,29 +257,14 @@ export function useKonvaDrag({
       // عتبة 8 بكسل شاشي مستقلة عن مقياس التكبير (Screen-pixel consistent threshold)
       const thresholdX = 8 / (canvasWidth * stageScale);
       const thresholdY = 8 / (canvasHeight * stageScale);
-      const targets = snapTargetsRef.current || {
-        vTargets: [
-          { value: 0, origin: 'canvas' },
-          { value: 0.5, origin: 'canvas' },
-          { value: 1, origin: 'canvas' },
-        ],
-        hTargets: [
-          { value: 0, origin: 'canvas' },
-          { value: 0.5, origin: 'canvas' },
-          { value: 1, origin: 'canvas' },
-        ],
-      };
-      const snapResult = getSnapPositionsWithTargets(
+      const snapResult = getDragSnapPositions(
         normVisualX,
         normVisualY,
         normVisualW,
         normVisualH,
-        targets.vTargets,
-        targets.hTargets,
+        dragSnapIndexRef.current ?? CANVAS_SNAP_INDEX,
         thresholdX,
         thresholdY,
-        null,
-        targets.gridSnap,
       );
       // الأدلة المحسوبة هنا تُستهلك في onDragMove — لا إعادة حساب هناك.
       pendingGuidesRef.current = snapResult.guides;
@@ -404,7 +383,7 @@ export function useKonvaDrag({
     const draggedId = element.id;
     const startPos = dragStartPositionsRef.current[draggedId];
 
-    snapTargetsRef.current = null;
+    dragSnapIndexRef.current = null;
     if (prevGuidesRef.current.length > 0) {
       setActiveGuides([]);
       prevGuidesRef.current = [];

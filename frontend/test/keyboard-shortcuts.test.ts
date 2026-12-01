@@ -454,6 +454,70 @@ describe('useKeyboardShortcuts - Keyboard Shortcuts Hook Tests', () => {
     hook.unmount();
   });
 
+  it.each(['keyboard', 'store'] as const)(
+    'makes an in-flight arrow nudge the first Undo step via %s',
+    async (entryPoint) => {
+      useEditorStore.getState().setMode('single');
+      useEditorStore.getState().addTextElement('Nudge');
+      const start = useEditorStore.getState();
+      renderHook(() => useKeyboardShortcuts());
+      const arrow = (type: string) =>
+        document.body.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'ArrowRight',
+            code: 'ArrowRight',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      act(() => {
+        arrow('keydown');
+      });
+      const movedX = useEditorStore.getState().elements[0].x;
+      expect(movedX).toBeGreaterThan(start.elements[0].x);
+      expect(useEditorStore.getState().historyIndex).toBe(start.historyIndex);
+
+      if (entryPoint === 'keyboard') await user.keyboard('{Control>}z{/Control}');
+      else act(() => useEditorStore.getState().undo());
+      expect(useEditorStore.getState().elements[0].x).toBe(start.elements[0].x);
+      expect(useEditorStore.getState().historyIndex).toBe(start.historyIndex);
+
+      act(() => {
+        arrow('keyup');
+      });
+      expect(useEditorStore.getState().historyIndex).toBe(start.historyIndex);
+      act(() => useEditorStore.getState().redo());
+      expect(useEditorStore.getState().elements[0].x).toBe(movedX);
+      expect(useEditorStore.getState().historyIndex).toBe(start.historyIndex + 1);
+    },
+  );
+
+  it('flushes a new nudge branch before Redo can overwrite it', () => {
+    useEditorStore.getState().setMode('single');
+    useEditorStore.getState().addTextElement('Nudge');
+    useEditorStore.getState().addTextElement('Old redo branch');
+    useEditorStore.getState().undo();
+    const start = useEditorStore.getState();
+    start.selectElement(start.elements[0].id);
+    renderHook(() => useKeyboardShortcuts());
+    act(() =>
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          code: 'ArrowRight',
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    const movedX = useEditorStore.getState().elements[0].x;
+    expect(movedX).toBeGreaterThan(start.elements[0].x);
+    act(() => useEditorStore.getState().redo());
+    expect(useEditorStore.getState().elements).toHaveLength(1);
+    expect(useEditorStore.getState().elements[0].x).toBe(movedX);
+    expect(useEditorStore.getState().historyIndex).toBe(start.historyIndex + 1);
+  });
+
   it('does not flush pending nudge history into a new document on readiness teardown', () => {
     useEditorStore.getState().addTextElement('Nudge');
     const hook = renderHook(({ enabled }) => useKeyboardShortcuts(enabled), {

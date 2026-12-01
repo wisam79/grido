@@ -310,19 +310,33 @@ describe('LayersList Component Tests', () => {
     expect(useEditorStore.getState().history).toBe(before.history);
   });
 
-  it('disables reorder on every member of a group when any member is locked', () => {
-    useEditorStore.getState().addTextElement('A');
-    useEditorStore.getState().addTextElement('B');
-    const [a, b] = useEditorStore.getState().elements;
-    useEditorStore.getState().updateElements([
-      { id: a.id, patch: { groupId: 'g', locked: true } },
-      { id: b.id, patch: { groupId: 'g' } },
-    ]);
-    renderWithProviders(<LayersList standalone />);
-    for (const handle of screen.getAllByRole('button', { name: 'اسحب لإعادة الترتيب' })) {
-      expect(handle).toHaveAttribute('aria-disabled', 'true');
-      expect(handle).toHaveAttribute('tabindex', '-1');
+  it('updates reorder eligibility for whole groups and disables all rows while filtered', () => {
+    for (const text of ['Locked member', 'Unlocked member', 'Independent']) {
+      useEditorStore.getState().addTextElement(text);
     }
+    const [a, b, independent] = useEditorStore.getState().elements;
+    useEditorStore.getState().updateElements([
+      { id: a.id, patch: { groupId: 'g', locked: true, visible: false, zIndex: 1 } },
+      { id: b.id, patch: { groupId: 'g', zIndex: 2 } },
+      { id: independent.id, patch: { zIndex: 3 } },
+    ]);
+    const { rerender } = renderWithProviders(<LayersList standalone />);
+    const handles = () => screen.getAllByRole('button', { name: 'اسحب لإعادة الترتيب' });
+    const statuses = () => handles().map((handle) => handle.getAttribute('aria-disabled'));
+
+    expect(statuses()).toEqual(['false', 'true', 'true']);
+    expect(handles()[1]).toHaveAttribute('tabindex', '-1');
+
+    act(() => useEditorStore.getState().updateElement(a.id, { locked: false }));
+    expect(statuses()).toEqual(['false', 'false', 'false']);
+    expect(handles()[1]).toHaveAttribute('tabindex', '0');
+
+    rerender(
+      <TooltipProvider>
+        <LayersList standalone searchQuery="Independent" />
+      </TooltipProvider>,
+    );
+    expect(statuses()).toEqual(['true']);
   });
 
   it('displays localized Arabic filter label when filtered layers list is empty', () => {

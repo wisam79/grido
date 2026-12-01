@@ -9,12 +9,13 @@ import { ContextMenu } from '../src/components/editor/canvas/context-menu';
 import { EditorCanvas } from '../src/components/editor/canvas/editor-canvas';
 import { REEDIT_STICKER_EVENT } from '../src/components/editor/dialogs/sticker-reedit-bus';
 import { ImageStyleProperties } from '../src/components/editor/properties/panels/image-properties';
+import { SlotProperties } from '../src/components/editor/properties/slot-properties';
 import { TooltipProvider } from '../src/components/ui/tooltip';
 import {
   resetCanvasInteraction,
   useCanvasInteraction,
 } from '../src/lib/canvas/canvas-interaction-store';
-import { commitImageElementCrop } from '../src/lib/canvas/image-crop-commit';
+import { captureSlotCrop, commitImageElementCrop } from '../src/lib/canvas/image-crop-commit';
 import { setCachedImageDimensions } from '../src/lib/canvas/image-dimensions';
 import { useEditorStore } from '../src/lib/editor-store';
 import { advanceDocumentSession } from '../src/lib/io/document-session';
@@ -473,6 +474,123 @@ describe('ContextMenu — ElementMenuSection crop awaits unified commit', () => 
     expect(updated.height).toBeCloseTo(0.8, 6);
     expect(useEditorStore.getState().history).toHaveLength(2);
   });
+});
+
+describe('slot crop dialog ownership', () => {
+  function seedSlot() {
+    const slot = {
+      id: 'slot-1',
+      cellIndex: 0,
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      imageSrc: '/local-image/slot-raw.png',
+      dragX: 12,
+      dragY: 14,
+      zoom: 1.6,
+    };
+    useEditorStore.setState({ mode: 'collage', slots: [slot], history: [], historyIndex: -1 });
+    useEditorStore.getState().pushHistory();
+    return slot;
+  }
+
+  function Inspector() {
+    const slot = useEditorStore((s) => s.slots[0]);
+    const updateSlot = useEditorStore((s) => s.updateSlot);
+    return <SlotProperties slot={slot} onUpdate={updateSlot} />;
+  }
+
+  async function openCrop(surface: 'menu' | 'inspector') {
+    const slot = seedSlot();
+    render(
+      <TooltipProvider>
+        {surface === 'inspector' ? (
+          <Inspector />
+        ) : (
+          <ContextMenu
+            position={{ x: 20, y: 20 }}
+            target={{ type: 'slot', id: slot.id }}
+            onClose={vi.fn()}
+          />
+        )}
+      </TooltipProvider>,
+    );
+    fireEvent.click(
+      surface === 'inspector'
+        ? screen.getByRole('button', { name: 'قص الصورة' })
+        : screen.getByRole('menuitem', { name: 'قص وتدوير' }),
+    );
+    return { slot, dialog: await screen.findByTestId('mock-crop-dialog') };
+  }
+
+  it.each(['menu', 'inspector'] as const)(
+    'keeps the opening source frozen and rejects stale saves from the %s',
+    async (surface) => {
+      const { slot, dialog } = await openCrop(surface);
+      act(() =>
+        useEditorStore.getState().updateSlot(slot.id, { imageSrc: '/local-image/replacement.png' }),
+      );
+      expect(dialog).toHaveAttribute('data-image-src', slot.imageSrc);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'تطبيق القص التجريبي' }));
+      });
+      expect(useEditorStore.getState().slots[0].imageSrc).toBe('/local-image/replacement.png');
+      expect(useEditorStore.getState().history).toHaveLength(1);
+    },
+  );
+
+  it.each(['menu', 'inspector'] as const)(
+    'commits the same crop reset in the %s with exactly one undo step',
+    async (surface) => {
+      const { slot } = await openCrop(surface);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'تطبيق القص التجريبي' }));
+      });
+      const state = useEditorStore.getState();
+      expect(screen.queryByTestId('mock-crop-dialog')).not.toBeInTheDocument();
+      expect(state.slots[0]).toMatchObject({
+        imageSrc: nextCropPayload.cropped,
+        originalImageSrc: slot.imageSrc,
+        cropMode: 'centered',
+        dragX: 0,
+        dragY: 0,
+        zoom: 1,
+      });
+      expect(state.history).toHaveLength(2);
+      act(() => state.undo());
+      expect(useEditorStore.getState().slots[0]).toEqual(slot);
+    },
+  );
+
+  it.each(['attempt', 'source', 'session', 'close'] as const)(
+    'rejects a saved file after %s invalidates the crop',
+    async (stale) => {
+      desktopMode = true;
+      const slot = seedSlot();
+      const target = captureSlotCrop(slot.id)!;
+      let finish!: (path: string) => void;
+      vi.mocked(SaveImageFromBase64).mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = resolve;
+          }) as ReturnType<typeof SaveImageFromBase64>,
+      );
+      let active = true;
+      const pending = target.onSave(nextCropPayload.cropped, undefined, () => active);
+      expect(SaveImageFromBase64).toHaveBeenCalledTimes(1);
+      if (stale === 'attempt') active = false;
+      if (stale === 'source')
+        useEditorStore.getState().updateSlot(slot.id, { imageSrc: '/local-image/new.png' });
+      if (stale === 'session') advanceDocumentSession();
+      if (stale === 'close') target.cancel();
+      const before = useEditorStore.getState();
+      finish('/local-image/stale-crop.png');
+      expect(await pending).toBe(false);
+      expect(useEditorStore.getState().slots).toBe(before.slots);
+      expect(useEditorStore.getState().history).toBe(before.history);
+    },
+  );
 });
 
 describe('EditorCanvas — smart handleDoubleClick routing (FF-01)', () => {

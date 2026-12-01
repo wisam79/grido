@@ -1,3 +1,6 @@
+import { toast } from 'sonner';
+
+import { blobToDataUrl } from '@/lib/canvas/canvas-blob';
 import { resolveImageAspectRatio, setCachedImageAspectRatio } from '@/lib/canvas/image-dimensions';
 import { sanitizeText, TEXT_MAX_LENGTH } from '@/lib/canvas/text-helpers';
 import { useEditorStore } from '@/lib/editor-store';
@@ -6,6 +9,10 @@ import { ensureSlotCompatibleSource } from '@/lib/io/svg-slot-compat';
 import { fetchLocalApi, isLocalApiAvailable } from '@/lib/local-api';
 import { createLogger } from '@/lib/logger';
 import { parseSanitizedCanvasElements } from '@/lib/schema';
+import {
+  getElementsForClipboardReceipt,
+  GRIDO_CLIPBOARD_TYPE,
+} from '@/lib/store/slices/element/clipboard';
 
 import {
   SaveImageFromBase64,
@@ -17,168 +24,219 @@ import type { CanvasElement } from '@/lib/store/types';
 
 const logger = createLogger('clipboard-utils');
 
-/**
- * دالة عامة موحدة للصق المحتوى (من حافظة النظام أو حافظة الـ Store الداخلية)
- * تعمل بسلاسة في اختصارات الكيبورد (Ctrl+V) وتتكامل مع الزر الأيمن (Context Menu)
- */
-export async function pasteFromClipboardOrStore(
-  options: { canCommit?: () => boolean } = {},
-): Promise<boolean> {
-  const session = getDocumentSession();
-  const canCommit = () => session === getDocumentSession() && (options.canCommit?.() ?? true);
-  if (!canCommit()) return false;
-  // 🛡️ كل قراءة للحالة تأتي من getState() **لحظة الاستخدام** — التقاط مرجع واحد
-  // قبل await navigator.clipboard كان يُقرأ بعد ثوانٍ فيرى slots/selectedId قديمة
-  // فتذهب الصورة الملصوقة إلى خانة خاطئة أو إلى الوضع الخطأ (E-تزامن).
-  const readState = () => useEditorStore.getState();
+type PasteOptions = {
+  canCommit?: () => boolean;
+  clipboardData?: DataTransfer | null;
+};
 
-  // 1. محاولة القراءة من حافظة الويندوز/النظام أولاً (System Clipboard)
-  let text: string | null = null;
+/** Capture the actual destination before any clipboard permission, I/O, or decode await. */
+function capturePasteTarget(options: PasteOptions) {
+  const session = getDocumentSession();
+  const { mode, selectedId, slots } = useEditorStore.getState();
+  const slot =
+    mode === 'collage'
+      ? (slots.find((item) => item.id === selectedId) ??
+        slots.find((item) => !item.imageSrc) ??
+        slots[0])
+      : undefined;
+  const canCommit = () =>
+    session === getDocumentSession() &&
+    mode === useEditorStore.getState().mode &&
+    options.canCommit?.() !== false;
+  const canPlaceImage = () => {
+    if (!canCommit()) return false;
+    if (mode !== 'collage') return true;
+    if (!slot) return false;
+    const current = useEditorStore.getState().slots.find((item) => item.id === slot.id);
+    return !!current && current.imageSrc === slot.imageSrc;
+  };
+  return { mode, slot, canCommit, canPlaceImage };
+}
+
+type PasteTarget = ReturnType<typeof capturePasteTarget>;
+
+/** Both native paste events and the Clipboard API use the same placement contract. */
+async function pasteImage(blob: Blob, target: PasteTarget): Promise<boolean> {
+  if (!target.canPlaceImage()) return false;
   try {
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      text = await navigator.clipboard.readText();
+    let src: string | null = null;
+    let aspect: number | null = null;
+    if (isLocalApiAvailable()) {
+      try {
+        const response = await fetchLocalApi(`${window.location.origin}/api/upload-media`, {
+          method: 'POST',
+          body: blob,
+        });
+        if (!target.canPlaceImage()) return false;
+        if (response.ok) {
+          const result = (await response.json()) as {
+            status?: string;
+            imageSrc?: string;
+            aspectRatio?: number;
+          };
+          if (!target.canPlaceImage()) return false;
+          if (result?.status === 'success' && result.imageSrc) {
+            src = result.imageSrc;
+            if (
+              result.aspectRatio &&
+              Number.isFinite(result.aspectRatio) &&
+              result.aspectRatio > 0
+            ) {
+              aspect = result.aspectRatio;
+              setCachedImageAspectRatio(src, aspect);
+            }
+          }
+        }
+      } catch {
+        // Fall back to the desktop bridge if binary upload is unavailable.
+      }
     }
+    if (!target.canPlaceImage()) return false;
+    if (!src) {
+      const dataUrl = await blobToDataUrl(blob);
+      if (!target.canPlaceImage()) return false;
+      src = await SaveImageFromBase64(dataUrl);
+    }
+    if (!src || !target.canPlaceImage()) return false;
+
+    if (target.slot) {
+      const slotSrc = await ensureSlotCompatibleSource(src);
+      if (!target.canPlaceImage()) return false;
+      // Replacement also awaits aspect measurements. Keep ownership until its write.
+      return await useEditorStore
+        .getState()
+        .setSlotImage(target.slot.id, slotSrc, target.canPlaceImage);
+    }
+    const resolvedAspect = aspect ?? (await resolveImageAspectRatio(src));
+    if (!target.canPlaceImage()) return false;
+    useEditorStore.getState().addImageElement(src, resolvedAspect);
+    return true;
+  } catch (err) {
+    if (target.canPlaceImage()) logger.warn('Failed to paste clipboard image', err);
+    return false;
+  }
+}
+
+function parseStructuredClipboard(raw: string): CanvasElement[] | null {
+  try {
+    const parsed = parseSanitizedCanvasElements(JSON.parse(raw));
+    // The project schema permits legacy omissions; the clipboard must contain real elements.
+    if (
+      !parsed?.every((element) => {
+        if (element.type === 'image') return !!element.imageSrc;
+        if (element.type === 'shape') return !!element.shape;
+        return element.text !== undefined && element.fontSize !== undefined && element.fontSize > 0;
+      })
+    )
+      return null;
+    return parsed as CanvasElement[];
+  } catch {
+    return null;
+  }
+}
+
+function pasteText(text: string, target: PasteTarget): boolean {
+  if (!target.canCommit()) return false;
+  const copied = getElementsForClipboardReceipt(text);
+  if (copied) {
+    useEditorStore.getState().pasteCopiedElements(copied);
+    return true;
+  }
+  if (target.mode === 'collage') return false;
+  const sanitized = sanitizeText(text);
+  if (!sanitized.trim()) return false;
+  if (text.length > TEXT_MAX_LENGTH) {
+    toast.info(`تم اقتطاع النص الطويل إلى ${TEXT_MAX_LENGTH} حرفاً`);
+  }
+  useEditorStore.getState().addTextElement(sanitized);
+  return true;
+}
+
+/** Paste a native receipt, or read the system clipboard for keyboard/menu commands. */
+export async function pasteFromClipboardOrStore(options: PasteOptions = {}): Promise<boolean> {
+  const target = capturePasteTarget(options);
+  if (!target.canCommit()) return false;
+
+  const data = options.clipboardData;
+  if (data) {
+    const structured = data.getData(GRIDO_CLIPBOARD_TYPE);
+    const elements = structured && parseStructuredClipboard(structured);
+    if (elements) {
+      useEditorStore.getState().pasteCopiedElements(elements);
+      return true;
+    }
+    for (const item of Array.from(data.items ?? [])) {
+      if (!item.type.startsWith('image/')) continue;
+      const file = item.getAsFile();
+      if (file) return pasteImage(file, target);
+    }
+    const text = data.getData('text/plain');
+    if (text) return pasteText(text, target);
+    if (data.types.length) return false;
+  }
+
+  const clipboard = navigator.clipboard;
+  let systemRead = false;
+  if (clipboard?.read) {
+    try {
+      const items = await clipboard.read();
+      if (!target.canCommit()) return false;
+      systemRead = true;
+      for (const item of items) {
+        if (!item.types.includes(GRIDO_CLIPBOARD_TYPE)) continue;
+        try {
+          const raw = await (await item.getType(GRIDO_CLIPBOARD_TYPE)).text();
+          if (!target.canCommit()) return false;
+          const elements = parseStructuredClipboard(raw);
+          if (elements) {
+            useEditorStore.getState().pasteCopiedElements(elements);
+            return true;
+          }
+        } catch {
+          // Invalid or unreadable custom data does not override the public formats.
+        }
+        if (!target.canCommit()) return false;
+      }
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (!imageType) continue;
+        if (!target.canPlaceImage()) return false;
+        const blob = await item.getType(imageType);
+        return pasteImage(blob, target);
+      }
+      for (const item of items) {
+        if (!item.types.includes('text/plain')) continue;
+        const text = await (await item.getType('text/plain')).text();
+        return pasteText(text, target);
+      }
+    } catch (err) {
+      logger.warn('System clipboard item read failed, falling back to plain text', err);
+    }
+  }
+
+  if (!target.canCommit()) return false;
+  try {
+    const text = await clipboard?.readText?.();
+    if (!target.canCommit()) return false;
+    if (text) return pasteText(text, target);
   } catch (err) {
     logger.warn('System clipboard text read not permitted, falling back to Wails', err);
   }
 
-  if (!canCommit()) return false;
-
-  // استخدام بديل Wails الأصلي إذا تعذرت القراءة عبر المتصفح
-  if ((!text || !text.trim()) && typeof GetClipboardText === 'function') {
-    try {
-      text = await GetClipboardText();
-    } catch {
-      // تجاهل في حالة عدم توفر الواجهة
-    }
-  }
-
-  if (!canCommit()) return false;
-  if (text && text.trim()) {
-    if (text.startsWith('GRIDO_ELEMENTS:')) {
-      try {
-        const rawJson = text.replace('GRIDO_ELEMENTS:', '');
-        const rawParsed: unknown = JSON.parse(rawJson);
-        const sanitizedElements = parseSanitizedCanvasElements(rawParsed);
-        if (sanitizedElements && sanitizedElements.length > 0) {
-          readState().pasteCopiedElements(sanitizedElements as unknown as CanvasElement[]);
-          return true;
-        }
-      } catch (err) {
-        logger.error('Failed to parse GRIDO_ELEMENTS from clipboard', err);
-      }
-      return false;
-    } else if (readState().mode !== 'collage') {
-      // نص خارجي من متصفح/ورد/مفكرة — تعقيم + تنبيه عند الاقتطاع
-      const sanitized = sanitizeText(text);
-      if (text.length > TEXT_MAX_LENGTH) {
-        const { toast } = await import('sonner');
-        if (!canCommit()) return false;
-        toast.info(`تم اقتطاع النص الطويل إلى ${TEXT_MAX_LENGTH} حرفاً`);
-      }
-      if (!canCommit()) return false;
-      readState().addTextElement(sanitized);
-      return true;
-    }
-  }
-
-  // 2. فحص الصور المنسوخة في حافظة النظام
+  if (!target.canCommit()) return false;
   try {
-    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
-      const items = await navigator.clipboard.read();
-      if (!canCommit()) return false;
-      for (const item of items) {
-        const imageType = item.types.find((t) => t.startsWith('image/'));
-        if (imageType) {
-          const blob = await item.getType(imageType);
-          if (!canCommit()) return false;
-          let localPath: string | null = null;
-          let aspect: number | null = null;
-
-          // 🚀 1. المسار المكتبي السريع: بث ثنائي مباشر إلى Go عبر /api/upload-media (صفر Base64)
-          if (isLocalApiAvailable()) {
-            try {
-              const resp = await fetchLocalApi(`${window.location.origin}/api/upload-media`, {
-                method: 'POST',
-                body: blob,
-              });
-              if (resp.ok) {
-                const resJson = (await resp.json().catch(() => null)) as {
-                  status?: string;
-                  imageSrc?: string;
-                  aspectRatio?: number;
-                } | null;
-                if (resJson?.status === 'success' && resJson.imageSrc) {
-                  localPath = resJson.imageSrc;
-                  if (resJson.aspectRatio) {
-                    aspect = resJson.aspectRatio;
-                    setCachedImageAspectRatio(localPath, aspect);
-                  }
-                }
-              }
-            } catch {
-              // Fallback إلى SaveImageFromBase64 أدناه
-            }
-          }
-
-          if (!canCommit()) return false;
-          // 2. المسار الاحتياطي: تحويل Base64 فقط إذا تعذر البث الثنائي المباشر
-          if (!localPath) {
-            localPath = await new Promise<string | null>((resolve) => {
-              const reader = new FileReader();
-              reader.onload = async (event) => {
-                if (event.target?.result && canCommit()) {
-                  try {
-                    const saved = await SaveImageFromBase64(event.target.result as string);
-                    resolve(saved || null);
-                    return;
-                  } catch (e) {
-                    logger.error('Failed to save image from clipboard base64', e);
-                  }
-                }
-                resolve(null);
-              };
-              reader.onerror = () => resolve(null);
-              reader.readAsDataURL(blob);
-            });
-          }
-
-          if (!canCommit()) return false;
-          if (localPath) {
-            const { mode, selectedId, slots } = readState();
-            if (mode === 'collage') {
-              const slotPath = await ensureSlotCompatibleSource(localPath);
-              if (!canCommit()) return false;
-              let targetSlotId = selectedId;
-              if (!targetSlotId) {
-                const emptySlot = slots.find((s) => !s.imageSrc);
-                if (emptySlot) targetSlotId = emptySlot.id;
-                else if (slots.length > 0) targetSlotId = slots[0].id;
-              }
-              if (targetSlotId) readState().setSlotImage(targetSlotId, slotPath);
-            } else {
-              const resolvedAspect = aspect ?? (await resolveImageAspectRatio(localPath));
-              if (!canCommit()) return false;
-              readState().addImageElement(localPath, resolvedAspect);
-            }
-            return true;
-          }
-        }
-      }
-    }
-  } catch (err) {
-    logger.warn('System clipboard image read not permitted or failed', err);
+    const text = await GetClipboardText();
+    if (!target.canCommit()) return false;
+    if (text) return pasteText(text, target);
+  } catch {
+    // Browser-only environments may have no desktop bridge.
   }
 
-  if (!canCommit()) return false;
-  // 3. الفحص الاحتياطي لحافظة الـ Store الداخلية
-  const fallbackState = readState();
-  if (fallbackState.clipboardElements && fallbackState.clipboardElements.length > 0) {
-    fallbackState.pasteCopiedElements();
-    return true;
-  }
-
-  return false;
+  if (!target.canCommit() || systemRead) return false;
+  const state = useEditorStore.getState();
+  if (state.clipboardElements.length === 0) return false;
+  state.pasteCopiedElements();
+  return true;
 }
 
 /**

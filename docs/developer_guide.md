@@ -176,6 +176,11 @@ Background removal is powered by **`selfie_multiclass.tflite`** running entirely
 - `cleanupProjects` في `internal/repository/media_cleanup.go` يجلب `elements, slots, template, collage_template, print_settings, editor_state` صراحةً، ويستخدمه مسارا `runCleanupMedia` و`CleanUnusedMediaNow`. أي حقل مراجع جديد في `collectReferencedImages` يجب أن يُضاف إلى هذا الاستعلام وإلا اعتُبرت صوره يتيمة.
 - فشل قراءة autosave أو القوالب المخصصة يوقف التنظيف (fail-closed) بدل اعتبار صور العمل الجاري مهجورة.
 
+### النسخ الاحتياطي وفتح ملفات النظام
+
+- يكتب `ExportBackupToPath` أرشيف `.grido-backup` محليًا بكتابة ذرية. يضم الإصدار الأول `manifest.json` و`projects.json` وملفات الوسائط المحلية المشار إليها فقط. يقرأ `ImportBackupFromPath` الأرشيف أو JSON القديم بعد التحقق من السجلات والوسائط، ويجهّز الملفات الجديدة قبل معاملة SQLite. لا تمر بايتات الوسائط عبر IPC، ولا تُستبدل الملفات الموجودة.
+- يجمع التطبيق طلبات فتح الصور عند الإقلاع ومن المثيل الثاني. حدث `file-opened` تنبيه فقط؛ تسحب الواجهة الطلب بالترتيب عبر `PeekFileOpenRequest` بعد جاهزية التهيئة واستعادة المسودة، ثم تؤكده عبر `AckFileOpenRequest`. يظل السحب والإفلات الأصلي مستقلاً.
+
 ---
 
 ## 5. Build, Run, & Test

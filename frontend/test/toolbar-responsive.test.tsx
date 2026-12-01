@@ -1,15 +1,29 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Toolbar } from '../src/components/editor/toolbar/toolbar';
 import { ToolbarOverflow } from '../src/components/editor/toolbar/toolbar-overflow';
+import { AppDialogsHost } from '../src/components/editor/workspace/app-dialogs-host';
 import { MobilePanelsSheet } from '../src/components/editor/workspace/mobile-panels-sheet';
+import { CompactToolLauncher } from '../src/components/editor/workspace/workspace-panel-rail';
+import { Dialog, DialogContent, DialogTitle } from '../src/components/ui/dialog';
 import { TooltipProvider } from '../src/components/ui/tooltip';
+import { setFreeformDialogOpen } from '../src/features/freeform-collage/lib/freeform-dialog-state';
+import { isModalActive } from '../src/hooks/use-keyboard-shortcuts';
 import { useWorkspacePanels } from '../src/hooks/use-workspace-panels';
 import { createCanvasCamera, reconcileCanvasCamera } from '../src/lib/canvas/viewport-geometry';
 import { useEditorStore } from '../src/lib/editor-store';
+import { WORKSPACE_EVENTS } from '../src/lib/workspace-events';
 import { getStateCommandGroups } from '../src/lib/workspace-tools';
 
 import type { CanvasElement } from '../src/lib/store/types';
@@ -18,8 +32,44 @@ vi.mock('../src/lib/canvas/stage-context', () => ({ useStageRef: () => ({ curren
 vi.mock('../src/components/editor/toolbar/toolbar-image-filters', () => ({
   ImageFiltersPopover: () => null,
 }));
-vi.mock('../src/components/editor/dialogs/export-dialog', () => ({}));
-vi.mock('../src/components/editor/dialogs/print-dialog', () => ({}));
+const dialogChunks = vi.hoisted(() => ({
+  export: Promise.withResolvers<void>(),
+  print: Promise.withResolvers<void>(),
+  freeform: Promise.withResolvers<void>(),
+}));
+
+vi.mock('../src/components/editor/dialogs/export-dialog', async () => {
+  await dialogChunks.export.promise;
+  return { ExportDialog: LoadedTestDialog };
+});
+vi.mock('../src/components/editor/dialogs/print-dialog', async () => {
+  await dialogChunks.print.promise;
+  return { PrintDialog: LoadedTestDialog };
+});
+vi.mock('../src/features/freeform-collage', async () => {
+  await dialogChunks.freeform.promise;
+  return { FreeformCollageModal: LoadedTestDialog };
+});
+vi.mock('../src/components/editor/dialogs/sticker-studio-host', () => ({
+  StickerStudioHost: () => null,
+}));
+
+function LoadedTestDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>نافذة جاهزة</DialogTitle>
+        <button type="button">أمر النافذة</button>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 class ObservedResize {
   static instances: ObservedResize[] = [];
@@ -278,6 +328,121 @@ describe('Toolbar responsive overflow', () => {
       .find(({ command }) => command.id === 'mode-single');
     act(() => single!.snapshot.run());
     expect(useEditorStore.getState().mode).toBe('single');
+  });
+});
+
+function ShellHarness({ isCompact = false }: { isCompact?: boolean }) {
+  const panels = useWorkspacePanels();
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [printOpen, setPrintOpen] = React.useState(false);
+  React.useEffect(() => {
+    const openExport = () => setExportOpen(true);
+    window.addEventListener(WORKSPACE_EVENTS.openExportDialog, openExport);
+    return () => window.removeEventListener(WORKSPACE_EVENTS.openExportDialog, openExport);
+  }, []);
+  return (
+    <TooltipProvider>
+      <Toolbar
+        onPrint={() => setPrintOpen(true)}
+        onExport={() => setExportOpen(true)}
+        onSave={() => {}}
+      />
+      <button type="button" onClick={() => setFreeformDialogOpen(true)}>
+        فتح الكولاج الحر
+      </button>
+      <CompactToolLauncher
+        isLauncherOpen={panels.isLauncherOpen}
+        onLauncherOpenChange={panels.setIsLauncherOpen}
+        isCompact={isCompact}
+      />
+      <AppDialogsHost
+        exportOpen={exportOpen}
+        onExportOpenChange={setExportOpen}
+        printOpen={printOpen}
+        onPrintOpenChange={setPrintOpen}
+        crashReport={null}
+        onRecoverCrash={async () => {}}
+        onDismissCrash={async () => {}}
+      />
+    </TooltipProvider>
+  );
+}
+
+describe('Workspace palette and deferred dialogs', () => {
+  beforeEach(() => {
+    setFreeformDialogOpen(false);
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it.each([false, true])(
+    'returns focus to the toolbar opener on Escape (compact=%s)',
+    async (isCompact) => {
+      const user = userEvent.setup();
+      render(<ShellHarness isCompact={isCompact} />);
+      const opener = screen.getByTestId('toolbar-tool-launcher');
+      act(() => opener.focus());
+      await act(() => user.keyboard('{Enter}'));
+      expect(screen.getByRole('combobox')).toHaveFocus();
+
+      await act(() => user.keyboard('{Escape}'));
+      expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument();
+      await waitFor(() => expect(opener).toHaveFocus());
+    },
+  );
+
+  it('preserves modal focus when a palette command opens export, and honors cancellation before its chunk resolves', async () => {
+    const user = userEvent.setup();
+    render(<ShellHarness />);
+    const exportButton = screen.getByTestId('toolbar-export');
+    await act(() => user.click(screen.getByTestId('toolbar-tool-launcher')));
+    await act(() => user.type(screen.getByRole('combobox'), 'تصدير'));
+    await act(() => user.keyboard('{Enter}'));
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'جاري التحميل ...' })).toBeInTheDocument();
+    expect(isModalActive()).toBe(true);
+    const cancel = screen.getByRole('button', { name: 'إلغاء' });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await act(() => user.tab());
+    expect(cancel).toHaveFocus();
+    await act(() => user.keyboard('{Escape}'));
+    expect(isModalActive()).toBe(false);
+    await act(async () => dialogChunks.export.resolve());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await act(() => user.click(exportButton));
+    expect(await screen.findByRole('dialog', { name: 'نافذة جاهزة' })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it('leaves a failed print load dismissible and restores the opener', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<ShellHarness />);
+    const printButton = screen.getByTestId('toolbar-print');
+    await act(() => user.click(printButton));
+    expect(screen.getByRole('dialog', { name: 'جاري التحميل ...' })).toBeInTheDocument();
+
+    await act(async () => dialogChunks.print.reject(new Error('print chunk unavailable')));
+    expect(await screen.findByRole('dialog', { name: 'تعذّر تحميل النافذة' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await act(() => user.click(screen.getByRole('button', { name: 'إغلاق' })));
+    expect(isModalActive()).toBe(false);
+    await waitFor(() => expect(printButton).toHaveFocus());
+  });
+
+  it('traps focus while the freeform chunk loads and keeps it closed on cancel', async () => {
+    const user = userEvent.setup();
+    render(<ShellHarness />);
+    const opener = screen.getByRole('button', { name: 'فتح الكولاج الحر' });
+    await act(() => user.click(opener));
+    expect(screen.getByRole('dialog', { name: 'جاري التحميل ...' })).toBeInTheDocument();
+    const cancel = screen.getByRole('button', { name: 'إلغاء' });
+    expect(cancel).toHaveFocus();
+    await act(() => user.click(cancel));
+    await act(async () => dialogChunks.freeform.resolve());
+    expect(isModalActive()).toBe(false);
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });
 

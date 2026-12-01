@@ -76,7 +76,8 @@ vi.mock('sonner', () => ({
   toast: { error: mocks.toastError, success: vi.fn(), info: vi.fn() },
 }));
 vi.mock('@bindings/grido/app', () => ({
-  GetStartupFile: vi.fn(async () => ''),
+  AckFileOpenRequest: vi.fn(async () => true),
+  PeekFileOpenRequest: vi.fn(async () => null),
   ProcessLocalImageFile: vi.fn(),
   CheckPendingCrashReport: vi.fn(async () => null),
   DismissCrashReport: vi.fn(),

@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   render,
   renderHook,
   screen,
@@ -20,6 +21,7 @@ import { ImageStyleProperties } from '../src/components/editor/properties/panels
 import { ShapeStyleProperties } from '../src/components/editor/properties/panels/shape-properties';
 import { FontSizeField } from '../src/components/editor/properties/panels/text/font-size-field';
 import { TextEffectsTab } from '../src/components/editor/properties/panels/text/text-effects-tab';
+import { SlotProperties } from '../src/components/editor/properties/slot-properties';
 import { TooltipProvider } from '../src/components/ui/tooltip';
 import { FreeformRightInspectorPanel } from '../src/features/freeform-collage/components/freeform-right-inspector-panel';
 import { ALL_STICKER_TEMPLATES } from '../src/features/stickers/templates';
@@ -249,6 +251,67 @@ describe('ElementProperties Tab Structure and Deduplication Tests', () => {
     fireEvent.click(screen.getByRole('tab', { name: /الترتيب/i }));
     expect(screen.getByText('التدوير والقلب')).toBeInTheDocument();
     expect(screen.queryByText('الشفافية')).not.toBeInTheDocument();
+  });
+
+  describe('image filter presets', () => {
+    afterEach(() => {
+      cleanup();
+      useEditorStore.getState().reset();
+    });
+
+    it.each(['freeform', 'collage slot'])('selects and removes a preset in %s', (inspector) => {
+      const isSlot = inspector === 'collage slot';
+      const slot = { id: 'slot-1', cellIndex: 0, x: 0, y: 0, w: 1, h: 1, imageSrc: 'test.png' };
+      useEditorStore.setState({
+        mode: isSlot ? 'collage' : 'single',
+        elements: [imageElement],
+        slots: [slot],
+        history: [],
+        historyIndex: -1,
+      });
+      const store = useEditorStore.getState();
+      store.pushHistory();
+      const onUpdate = vi.fn(isSlot ? store.updateSlot : store.updateElement);
+
+      function Inspector() {
+        const liveSlot = useEditorStore((state) => state.slots[0]);
+        const element = useEditorStore((state) => state.elements[0]);
+        return isSlot ? (
+          <SlotProperties slot={liveSlot} onUpdate={onUpdate} />
+        ) : (
+          <ElementProperties element={element} onUpdate={onUpdate} />
+        );
+      }
+
+      render(<Inspector />, { wrapper: TooltipProvider });
+      fireEvent.click(screen.getByRole('tab', { name: /التأثيرات/i }));
+      const original = screen.getByRole('button', { name: 'الأصلي' });
+      const preset = screen.getByRole('button', { name: 'ألوان سينمائية — غير رسمي' });
+      expect(original).toHaveAttribute('aria-pressed', 'true');
+      expect(preset).toHaveAttribute('aria-pressed', 'false');
+
+      const id = isSlot ? slot.id : imageElement.id;
+      fireEvent.click(preset);
+      expect(onUpdate.mock.calls).toStrictEqual([[id, { filter: 'cinematic' }]]);
+      expect(useEditorStore.getState().history).toHaveLength(2);
+      expect(original).toHaveAttribute('aria-pressed', 'false');
+      expect(preset).toHaveAttribute('aria-pressed', 'true');
+
+      fireEvent.click(screen.getByRole('button', { name: isSlot ? 'إزالة' : 'إزالة المرشح' }));
+      expect(onUpdate.mock.calls).toStrictEqual([
+        [id, { filter: 'cinematic' }],
+        [id, { filter: isSlot ? 'none' : undefined }],
+      ]);
+      expect(useEditorStore.getState().history).toHaveLength(3);
+      expect(original).toHaveAttribute('aria-pressed', 'true');
+      expect(preset).toHaveAttribute('aria-pressed', 'false');
+
+      if (isSlot) {
+        act(() => store.updateSlot(slot.id, { imageSrc: undefined }));
+        expect(screen.getByText('اختر صورة للخلية لتطبيق المرشحات')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'الأصلي' })).not.toBeInTheDocument();
+      }
+    });
   });
 
   it('handles edge cases: zero opacity and toggle text stroke in Colors tab', () => {

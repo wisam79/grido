@@ -10,17 +10,39 @@ import { useStickerDisplayRaster } from '@/hooks/use-sticker-display-raster';
 import { useCanvasInteraction } from '@/lib/canvas/canvas-interaction-store';
 import { isStageCaptureActive } from '@/lib/canvas/konva-export-utils';
 import { buildMaskPath, traceMaskPath } from '@/lib/canvas/mask-geometry';
+import { getVisibleOriginalPreview } from '@/lib/canvas/original-image-preview';
 import { useRenderQuality } from '@/lib/canvas/render-quality';
 import { computeImageCrop } from '@/lib/export/export-primitives';
 import { getKonvaFilters } from '@/lib/filters/konva-filters';
 
 import { withShadowlessDrag } from './drag-shadow';
 import { MagicAiScanner } from './magic-ai-scanner';
+import { OriginalImagePreview } from './original-image-preview';
 import { propsAreEqual } from './types';
 import type { ElementProps } from './types';
-import type { CacheableKonvaNode } from '@/hooks/use-filter-cache';
 import type { ImageElement } from '@/lib/editor-store';
 import '@/lib/filters/custom-filters';
+
+function imageNodeCrop(
+  shown: HTMLImageElement | HTMLCanvasElement | null | undefined,
+  nodeW: number,
+  nodeH: number,
+  framing: Parameters<typeof computeImageCrop>[3],
+) {
+  if (!shown || nodeW <= 0 || nodeH <= 0) return undefined;
+  const shownW = shown.width || (shown as HTMLImageElement).naturalWidth || 0;
+  const shownH = shown.height || (shown as HTMLImageElement).naturalHeight || 0;
+  if (shownW <= 0 || shownH <= 0) return undefined;
+  const crop = computeImageCrop({ width: shownW, height: shownH }, nodeW, nodeH, framing);
+  const cropWidth = Math.max(1, Math.min(shownW, Math.round(crop.sw)));
+  const cropHeight = Math.max(1, Math.min(shownH, Math.round(crop.sh)));
+  return {
+    cropX: Math.max(0, Math.min(shownW - cropWidth, Math.round(crop.sx))),
+    cropY: Math.max(0, Math.min(shownH - cropHeight, Math.round(crop.sy))),
+    cropWidth,
+    cropHeight,
+  };
+}
 
 export const URLImage = React.memo(function URLImage({
   element: _element,
@@ -109,40 +131,19 @@ export const URLImage = React.memo(function URLImage({
     return { filters: res.filters, filterProps: res };
   }, [element.filter, element.brightness, element.contrast, element.saturation, element.blur]);
 
-  const imageNodeRef = React.useRef<CacheableKonvaNode | null>(null);
+  const imageNodeRef = React.useRef<Konva.Image | null>(null);
   const hasMask = Boolean(element.maskShape && element.maskShape !== 'none');
   const cornerRadius = hasMask ? 0 : element.cornerRadius || 0;
-  // الأبعاد خارج المفتاح عمداً: التحجيم يعيد الكاش المكلف في كل إطار،
-  // ويُعاد بناؤه صراحةً بعد استقرار التحويل (onTransformEnd) والتصدير يرفع الدقة بنفسه
-  // 🛡️ cornerRadius داخل المفتاح: الخاصية تُطبَّق على العقدة المُخزَّنة
-  // (`node.cache()`)، فبدونها يظل القص الزاوي القديم مرسوماً في البيت ماپ
-  // حتى يُجبر تغيير الحجم أو الزوم إعادة بناء الكاش (H2 من تدقيق 2026-10-08).
-  const filterKey = `${element.filter}_${element.brightness}_${element.contrast}_${element.saturation}_${element.blur}_${cornerRadius}_${element.svgTintColor || ''}`;
   const hasFilters = filters.length > 0;
-
-  const recacheFilters = useFilterCache({
-    targetId: element.id,
-    nodeRef: imageNodeRef,
-    image: shown,
-    hasFilters,
-    canvasWidth,
-    filterKey,
-    observeCropChanges: true,
+  const hold = useCanvasInteraction((s) => {
+    const preview = s.originalImagePreview;
+    return preview?.kind === 'element' &&
+      preview.id === element.id &&
+      preview.editedSrc === element.imageSrc &&
+      preview.originalSrc === element.originalImageSrc
+      ? preview
+      : null;
   });
-
-  // إعادة الكاش بعد استقرار التحجيم فقط (الستور يُكتب عند onTransformEnd لا أثناءه،
-  // فيطلق هذا الأثر مرة واحدة بدل كل إطار تحجيم)
-  const prevDimsRef = React.useRef(`${element.width}x${element.height}`);
-  React.useEffect(() => {
-    const key = `${element.width}x${element.height}`;
-    if (prevDimsRef.current === key) return;
-    prevDimsRef.current = key;
-    // تفريغ الكاش فورياً لمنع رسم البيت ماب القديم بأبعاد قديمة
-    imageNodeRef.current?.clearCache?.();
-    if (!hasFilters) return;
-    const t = setTimeout(() => recacheFilters(), 100);
-    return () => clearTimeout(t);
-  }, [element.width, element.height, hasFilters, recacheFilters]);
 
   const flipped = element.flipX === true;
   const flippedY = element.flipY === true;
@@ -151,27 +152,12 @@ export const URLImage = React.memo(function URLImage({
 
   // ⚖️ مطابقة object-fit: cover + الكادر غير الهدّام مع مسار التصدير اليدوي (computeImageCrop في export-primitives.ts):
   // يمنع مطّ وتشويه الوجوه عند تغيير أبعاد الصورة بمقابض الجوانب ويوحّد المعاينة والتصدير 100%.
-  const coverCrop = React.useMemo(() => {
-    if (!shown || nodeW <= 0 || nodeH <= 0) return undefined;
-    const shownW = shown.width || (shown as HTMLImageElement).naturalWidth || 0;
-    const shownH = shown.height || (shown as HTMLImageElement).naturalHeight || 0;
-    if (shownW <= 0 || shownH <= 0) return undefined;
-    const crop = computeImageCrop({ width: shownW, height: shownH }, nodeW, nodeH, {
-      cropZoom: element.cropZoom,
-      cropPanX: element.cropPanX,
-      cropPanY: element.cropPanY,
-    });
-    const cropWidth = Math.max(1, Math.min(shownW, Math.round(crop.sw)));
-    const cropHeight = Math.max(1, Math.min(shownH, Math.round(crop.sh)));
-    const cropX = Math.max(0, Math.min(shownW - cropWidth, Math.round(crop.sx)));
-    const cropY = Math.max(0, Math.min(shownH - cropHeight, Math.round(crop.sy)));
-    return {
-      cropX,
-      cropY,
-      cropWidth,
-      cropHeight,
-    };
-  }, [shown, nodeW, nodeH, element.cropZoom, element.cropPanX, element.cropPanY]);
+  const { cropZoom, cropPanX, cropPanY } = element;
+  const cropFor = React.useCallback(
+    (bitmap: typeof shown) => imageNodeCrop(bitmap, nodeW, nodeH, { cropZoom, cropPanX, cropPanY }),
+    [nodeW, nodeH, cropZoom, cropPanX, cropPanY],
+  );
+  const coverCrop = React.useMemo(() => cropFor(shown), [cropFor, shown]);
 
   // 🚀 إطفاء الظلال أثناء السحب بلا إعادة رسم React (انظر drag-shadow.ts و konva-rendering-invariants).
   const { handleStart: handleShadowlessStart, handleEnd: handleShadowlessEnd } = withShadowlessDrag(
@@ -219,6 +205,45 @@ export const URLImage = React.memo(function URLImage({
   const useShapeShadowCaster =
     hasShadow && !useDirectImageShadow && !useRectShadow && Boolean(shown);
 
+  const imagePaint = {
+    x: 0,
+    y: 0,
+    width: nodeW,
+    height: nodeH,
+    perfectDrawEnabled: false,
+    cornerRadius,
+    ...(useDirectImageShadow
+      ? shadowProps
+      : {
+          shadowColor: undefined,
+          shadowBlur: 0,
+          shadowOffsetX: 0,
+          shadowOffsetY: 0,
+          shadowOpacity: 0,
+        }),
+    filters,
+    brightness: filterProps.brightness,
+    contrast: filterProps.contrast,
+    blurRadius: element.blur || 0,
+    saturation: filterProps.saturation,
+    sepiaRatio: filterProps.sepiaRatio,
+    pixelSize: filterProps.pixelSize,
+    threshold: filterProps.threshold,
+  };
+  // Filter parameters invalidate Konva's filtered bitmap, not the underlying scene.
+  const sceneKey = useDirectImageShadow
+    ? `${cornerRadius}:${shadowProps.shadowColor}:${shadowProps.shadowBlur}:${shadowProps.shadowOffsetX}:${shadowProps.shadowOffsetY}:${shadowProps.shadowOpacity}`
+    : cornerRadius;
+  useFilterCache({
+    targetId: element.id,
+    nodeRef: imageNodeRef,
+    image: shown,
+    hasFilters,
+    canvasWidth,
+    sceneKey,
+    observeCropChanges: true,
+  });
+
   // Reuse only the editor bitmap. Capture swaps the Image node inside its
   // serialized transaction, so the caster must read that node at draw time.
   // No effect cleanup: StrictMode replays cleanup while this bitmap is still live.
@@ -228,7 +253,8 @@ export const URLImage = React.memo(function URLImage({
     canvas: HTMLCanvasElement;
   } | null>(null);
   const drawShadowCaster = (context: Konva.Context) => {
-    const node = imageNodeRef.current as unknown as Konva.Image | null;
+    const canonical = imageNodeRef.current;
+    const node = (canonical && getVisibleOriginalPreview(canonical)) || canonical;
     const source = node?.image() ?? shown;
     if (!source || nodeW <= 0 || nodeH <= 0) return;
     const crop =
@@ -359,37 +385,23 @@ export const URLImage = React.memo(function URLImage({
             />
           )}
           <KonvaImage
-            ref={imageNodeRef as unknown as React.RefObject<Konva.Image>}
-            image={shown as unknown as HTMLImageElement}
+            {...imagePaint}
+            {...coverCrop}
+            ref={imageNodeRef}
+            image={shown}
             gridoStickerRenderSource={stickerRenderSource}
-            cropX={coverCrop?.cropX}
-            cropY={coverCrop?.cropY}
-            cropWidth={coverCrop?.cropWidth}
-            cropHeight={coverCrop?.cropHeight}
-            x={0}
-            y={0}
-            width={nodeW}
-            height={nodeH}
-            perfectDrawEnabled={false}
-            cornerRadius={cornerRadius}
-            {...(useDirectImageShadow
-              ? shadowProps
-              : {
-                  shadowColor: undefined,
-                  shadowBlur: 0,
-                  shadowOffsetX: 0,
-                  shadowOffsetY: 0,
-                  shadowOpacity: 0,
-                })}
-            filters={filters}
-            brightness={filterProps.brightness}
-            contrast={filterProps.contrast}
-            blurRadius={element.blur || 0}
-            saturation={filterProps.saturation}
-            sepiaRatio={filterProps.sepiaRatio}
-            pixelSize={filterProps.pixelSize}
-            threshold={filterProps.threshold}
           />
+          {hold && shown && (
+            <OriginalImagePreview
+              key={hold.originalSrc}
+              hold={hold}
+              canonicalRef={imageNodeRef}
+              canvasWidth={canvasWidth}
+              sceneKey={sceneKey}
+              imageProps={imagePaint}
+              cropFor={cropFor}
+            />
+          )}
           {isEnhancing && (
             <MagicAiScanner
               x={0}

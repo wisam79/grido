@@ -41,9 +41,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ProjectsSkeleton } from '@/components/ui/skeleton';
-import { isPristineWorkspace } from '@/hooks/use-autosave';
+import { isPristineWorkspace, persistDetachedDraft } from '@/hooks/use-autosave';
 import { useEditorStore } from '@/lib/editor-store';
-import { getDocumentSession } from '@/lib/io/document-session';
+import { advanceDocumentSession, getDocumentSession } from '@/lib/io/document-session';
 import {
   buildProjectDocument,
   serializeEditorState,
@@ -57,7 +57,8 @@ import { toErrorMessage } from '@/lib/wails-error';
 
 import {
   ExportBackupToPath,
-  ImportBackup,
+  ImportBackupFromPath,
+  PickBackupFile,
   ResetLibrary,
 } from '../../../../wailsjs/go/handlers/BackupHandler';
 import {
@@ -70,6 +71,42 @@ import {
 import type { domain } from '../../../../wailsjs/go/models';
 
 const logger = createLogger('projects-dialog');
+
+type ProjectTab = 'save' | 'list' | 'backup';
+type ProjectOperation = 'save' | 'load' | 'delete' | 'export' | 'pick' | 'import' | 'reset';
+
+function captureCanvasIdentity() {
+  return { id: useEditorStore.getState().projectId, session: getDocumentSession() };
+}
+
+// A committed library operation can invalidate the save target even after the
+// dialog closes. Never replace canvas data or its undo/redo history.
+function detachRetainedCanvas(identity: ReturnType<typeof captureCanvasIdentity>) {
+  const state = useEditorStore.getState();
+  if (
+    !identity.id ||
+    state.projectId !== identity.id ||
+    getDocumentSession() !== identity.session
+  ) {
+    return false;
+  }
+  advanceDocumentSession();
+  useEditorStore.setState({
+    projectId: null,
+    projectName: null,
+    lastSavedEntry: null,
+    isDirty: true,
+  });
+  const detachedSession = getDocumentSession();
+  void persistDetachedDraft()
+    .then((saved) => {
+      if (!saved && getDocumentSession() === detachedSession) {
+        toast.error('تعذّر حفظ مسودة مساحة العمل تلقائياً');
+      }
+    })
+    .catch((err: unknown) => logger.error('Failed to persist detached draft:', err));
+  return true;
+}
 
 interface ProjectsDialogProps {
   open?: boolean;
@@ -89,29 +126,24 @@ export function ProjectsDialog({
   const isOpen = isControlled ? open : internalOpen;
   const setIsOpen = isControlled ? onOpenChange : setInternalOpen;
 
-  const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [activeTab, setActiveTab] = useState<ProjectTab>(defaultTab);
   const [projectName, setProjectName] = useState('');
   const [projectsList, setProjectsList] = useState<domain.Project[]>([]);
   const [isFetchingProjects, setIsFetchingProjects] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [operation, setOperation] = useState<ProjectOperation | null>(null);
+  const inFlightRef = useRef<ProjectOperation | null>(null);
   const isMountedRef = useRef(true);
   const isOpenRef = useRef(false);
   const dialogSessionRef = useRef(0);
+  const tabGenRef = useRef(0);
   const fetchGenRef = useRef(0);
-  const fileReadGenRef = useRef(0);
-  const backupGenRef = useRef(0);
-  const readerRef = useRef<FileReader | null>(null);
   const isCurrentDialog = (session: number) =>
     isMountedRef.current && isOpenRef.current && session === dialogSessionRef.current;
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       isOpenRef.current = false;
       dialogSessionRef.current += 1;
-      fileReadGenRef.current += 1;
-      backupGenRef.current += 1;
-      readerRef.current?.abort();
-      readerRef.current = null;
     }
     setIsOpen?.(next);
   };
@@ -122,28 +154,34 @@ export function ProjectsDialog({
     return () => {
       isMountedRef.current = false;
       dialogSessionRef.current += 1;
-      fileReadGenRef.current += 1;
-      backupGenRef.current += 1;
-      readerRef.current?.abort();
-      readerRef.current = null;
     };
   }, []);
 
-  // Backup & Import states
-  const [backupActionLoading, setBackupActionLoading] = useState(false);
-  const [importConfirmOpen, setImportConfirmOpen] = useState(false);
-  const [importJsonData, setImportJsonData] = useState('');
+  // Synchronous guard: Enter, clicks, tab switches, or closing/reopening the
+  // dialog must not allow a second library operation while one is outstanding.
+  const beginOperation = (kind: ProjectOperation) => {
+    if (inFlightRef.current || !isOpenRef.current) return null;
+    const session = dialogSessionRef.current;
+    const tab = tabGenRef.current;
+    inFlightRef.current = kind;
+    setOperation(kind);
+    return {
+      currentDialog: () => isCurrentDialog(session),
+      currentTab: () => isCurrentDialog(session) && tab === tabGenRef.current,
+      finish: () => {
+        inFlightRef.current = null;
+        if (isMountedRef.current) setOperation(null);
+      },
+    };
+  };
+
+  const [importPath, setImportPath] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'overwrite'>('merge');
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   // Search & Sort & Pin states
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'name_asc'>('date_desc');
-
-  // 🛡️ حارس تزامن الحفظ: Enter في حقل الاسم يستدعي handleSave مباشرة ولا يرث
-  // تعطيل الزر — فضغطتا Enter متتاليتان كانتا تشغّلان SaveProject مرتين
-  // (تكرار/تبادل سجلات في المكتبة). المرجع فوري فلا يعتمد على دورة render.
-  const saveInFlightRef = useRef(false);
   // مشروع بانتظار تأكيد الاستبدال — يُحفظ هنا قبل تحميله فوق عمل غير محفوظ
   const [pendingLoadProject, setPendingLoadProject] = useState<domain.Project | null>(null);
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
@@ -216,56 +254,46 @@ export function ProjectsDialog({
   useEffect(() => {
     isOpenRef.current = Boolean(isOpen);
     dialogSessionRef.current += 1;
-    fileReadGenRef.current += 1;
-    backupGenRef.current += 1;
-    readerRef.current?.abort();
-    readerRef.current = null;
+    fetchGenRef.current += 1;
+    tabGenRef.current += 1;
     if (isOpen) {
-      if (defaultTab) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setActiveTab(defaultTab);
-      }
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setActiveTab(defaultTab);
       setIsFetchingProjects(true);
       setProjectsError(null);
-      setBackupActionLoading(false);
+      const session = dialogSessionRef.current;
       Promise.resolve().then(() => {
-        if (isMountedRef.current && isOpenRef.current) {
-          void fetchProjects();
-        }
+        if (isCurrentDialog(session)) void fetchProjects();
       });
     } else {
-      fetchGenRef.current += 1;
       setIsFetchingProjects(false);
-      if (!saveInFlightRef.current) {
-        setIsSavingProject(false);
-      }
-      setBackupActionLoading(false);
       setDeleteId(null);
       setPendingLoadProject(null);
-      setImportConfirmOpen(false);
+      setImportPath(null);
       setResetConfirmOpen(false);
       setSearchQuery('');
     }
   }, [isOpen, defaultTab]);
 
+  const refreshOpenLibrary = () => {
+    if (isMountedRef.current && isOpenRef.current) void fetchProjects();
+  };
+
   const handleSave = async () => {
+    if (inFlightRef.current) return;
     const trimmedName = projectName.trim();
     if (!trimmedName) {
       toast.error('أدخل اسم المشروع');
       return;
     }
-    // 🛡️ حماية من الحفظ المزدوج (Enter المتكرر أو نقرة أثناء الانتظار)
-    if (saveInFlightRef.current) return;
-    saveInFlightRef.current = true;
+    const attempt = beginOperation('save');
+    if (!attempt) return;
 
     const state = useEditorStore.getState();
-    // معرّف المشروع كما كان قبل الانتظار — لا نكتب معرّفاً جديداً فوق
-    // مشروع فتحه المستخدم أثناء الحفظ
     const projectIdBefore = state.projectId;
     const documentSession = getDocumentSession();
-    const submittedHistory = captureHistoryEntry(state);
-    setIsSavingProject(true);
     try {
+      const submittedHistory = captureHistoryEntry(state);
       const currentId = state.projectId || uid();
       const projectFile = serializeEditorState(state);
       // بصمة لقطة الإرسال تُحسب مرة واحدة من اللقطة الجاهزة (بدون savedAt
@@ -275,14 +303,6 @@ export function ProjectsDialog({
       const projectData = projectFileToDomainProject(projectFile, currentId, trimmedName);
 
       await SaveProject(projectData);
-      toast.success(
-        state.projectId
-          ? 'تم تحديث المشروع بنجاح'
-          : 'تم حفظ المشروع بنجاح في قاعدة البيانات المحلية',
-      );
-      setProjectName('');
-      // تحديث المعرف في الستور ليكون هذا المعرف إذا كان جديداً — فقط إن لم
-      // يتغير المشروع المفتوح خلال الانتظار (تحميل/تفريغ موازٍ)
       const live = useEditorStore.getState();
       // إخلاء أقدم لقطة ليس تبديل مستند؛ الجلسة تتغير عند reset/load فقط.
       if (live.projectId === projectIdBefore && getDocumentSession() === documentSession) {
@@ -299,60 +319,47 @@ export function ProjectsDialog({
           lastSavedEntry: submittedHistory,
         });
       }
-      await fetchProjects();
-      if (isMountedRef.current && isOpenRef.current) {
-        setActiveTab('list'); // الانتقال التلقائي لقائمة المشاريع بعد الحفظ
+      refreshOpenLibrary();
+      if (!attempt.currentDialog()) return;
+      toast.success(
+        projectIdBefore
+          ? 'تم تحديث المشروع بنجاح'
+          : 'تم حفظ المشروع بنجاح في قاعدة البيانات المحلية',
+      );
+      if (attempt.currentTab() && getDocumentSession() === documentSession) {
+        setProjectName('');
+        setActiveTab('list');
       }
     } catch (err) {
-      if (isMountedRef.current) {
+      if (attempt.currentDialog()) {
         logger.error('Failed to save project:', err);
         toast.error(toErrorMessage(err, 'فشل حفظ المشروع'));
       }
     } finally {
-      saveInFlightRef.current = false;
-      if (isMountedRef.current) {
-        setIsSavingProject(false);
-      }
+      attempt.finish();
     }
   };
 
   const performLoad = async (project: domain.Project) => {
+    const attempt = beginOperation('load');
+    if (!attempt) return;
     const loadDocSession = getDocumentSession();
-    const loadDialogSession = dialogSessionRef.current;
+    const isCurrent = () => attempt.currentTab() && getDocumentSession() === loadDocSession;
     try {
-      // قائمة المكتبة تُجلب الآن كملخّص خفيف (بلا عناصر/خانات) لتفادي نقل
-      // كل مشروع عبر IPC عند فتح النافذة — الجلب الكامل يحدث هنا فقط.
       const fullProject = await GetProject(project.id);
-      if (
-        !isMountedRef.current ||
-        !isOpenRef.current ||
-        dialogSessionRef.current !== loadDialogSession ||
-        getDocumentSession() !== loadDocSession
-      ) {
-        return;
-      }
-      if (!fullProject) {
-        throw new Error('تعذّر العثور على المشروع في المكتبة');
-      }
+      if (!isCurrent()) return;
+      if (!fullProject) throw new Error('تعذّر العثور على المشروع في المكتبة');
       const projectData = domainProjectToProjectFile(fullProject);
-
-      useEditorStore.getState().loadProject(projectData, project.id, project.name);
-
-      toast.success(`تم تحميل المشروع: ${project.name}`);
-      // ملء حقل الاسم تلقائياً لسهولة التحديث
-      setProjectName(project.name);
-      setIsOpen?.(false);
+      useEditorStore.getState().loadProject(projectData, fullProject.id, fullProject.name);
+      toast.success(`تم تحميل المشروع: ${fullProject.name}`);
+      setProjectName(fullProject.name);
+      handleOpenChange(false);
     } catch (err) {
-      if (
-        !isMountedRef.current ||
-        !isOpenRef.current ||
-        dialogSessionRef.current !== loadDialogSession ||
-        getDocumentSession() !== loadDocSession
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       logger.error('Failed to load project details:', err);
       toast.error(toErrorMessage(err, 'فشل تحميل المشروع'));
+    } finally {
+      attempt.finish();
     }
   };
 
@@ -361,6 +368,7 @@ export function ProjectsDialog({
   // خانات، لا مشروع محمّل، لا خطوة تراجع) = لا شيء يُفقد فيُحمَّل مباشرة،
   // وغير ذلك يمر بتأكيد صريح أولاً.
   const handleLoad = (project: domain.Project) => {
+    if (inFlightRef.current) return;
     if (isPristineWorkspace()) {
       void performLoad(project);
       return;
@@ -375,129 +383,107 @@ export function ProjectsDialog({
 
   const confirmDelete = async () => {
     if (!deleteId) return;
+    const attempt = beginOperation('delete');
+    if (!attempt) return;
+    const canvas = captureCanvasIdentity();
+    setDeleteId(null);
     try {
       await DeleteProject(deleteId);
+      const detached = canvas.id === deleteId && detachRetainedCanvas(canvas);
+      refreshOpenLibrary();
+      if (!attempt.currentDialog()) return;
+      if (detached) setProjectName('');
       toast.success('تم حذف المشروع');
-      // إذا كان هذا هو المشروع المفتوح حالياً، فمسح المعرف
-      const state = useEditorStore.getState();
-      if (state.projectId === deleteId) {
-        // حُذف المشروع المفتوح: المستند على الكانفس صار بلا هدف حفظ — يُذكر ذلك صدقاً
-        useEditorStore.setState({ projectId: null, projectName: null, isDirty: true });
-      }
-      fetchProjects();
     } catch (err) {
+      if (!attempt.currentDialog()) return;
       logger.error('Failed to delete project:', err);
       toast.error(toErrorMessage(err, 'فشل حذف المشروع'));
     } finally {
-      setDeleteId(null);
+      attempt.finish();
     }
   };
 
-  // Backup & Import implementations
-  // 🌊 التصدير يبثّ الأرشيف مباشرة من Go إلى المسار المختار في الحوار الأصلي —
-  // لم تعد المكتبة كاملة تُسلسل كسلسلة عبر IPC ثم تعود بbase64 للحفظ.
   const handleExportBackup = async () => {
-    const session = dialogSessionRef.current;
-    const generation = ++backupGenRef.current;
-    const isCurrent = () => isCurrentDialog(session) && generation === backupGenRef.current;
-    setBackupActionLoading(true);
+    const attempt = beginOperation('export');
+    if (!attempt) return;
     try {
-      if (projectsList.length === 0) {
-        toast.warning('لا توجد مشاريع لتصديرها');
-        return;
-      }
-
-      const savedPath = await ExportBackupToPath('grido_backup.json');
-      if (!isCurrent()) return;
+      const savedPath = await ExportBackupToPath('grido_backup.grido-backup');
+      if (!attempt.currentDialog()) return;
       if (!savedPath) {
         toast.info('تم إلغاء التصدير');
         return;
       }
       toast.success('تم تصدير النسخة الاحتياطية');
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!attempt.currentDialog()) return;
       logger.error('Failed to export backup:', err);
       toast.error(toErrorMessage(err, 'فشل تصدير النسخة الاحتياطية'));
     } finally {
-      if (isCurrent()) setBackupActionLoading(false);
+      attempt.finish();
     }
   };
 
-  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !isOpenRef.current) return;
-    const session = dialogSessionRef.current;
-    const generation = ++fileReadGenRef.current;
-    readerRef.current?.abort();
-    const reader = new FileReader();
-    readerRef.current = reader;
-    const isCurrent = () => isCurrentDialog(session) && generation === fileReadGenRef.current;
-    reader.onload = (event) => {
-      if (!isCurrent()) return;
-      const content = event.target?.result as string;
-      try {
-        const parsed = JSON.parse(content);
-        if (!Array.isArray(parsed)) {
-          toast.error('ملف النسخة الاحتياطية غير صالح');
-          return;
-        }
-        setImportJsonData(content);
-        setImportConfirmOpen(true);
-      } catch {
-        toast.error('فشل قراءة الملف');
-      }
-    };
-    reader.onerror = () => {
-      if (isCurrent()) toast.error('فشل قراءة الملف');
-    };
-    reader.onloadend = () => {
-      if (readerRef.current === reader) readerRef.current = null;
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+  const handlePickBackup = async () => {
+    const attempt = beginOperation('pick');
+    if (!attempt) return;
+    try {
+      const path = await PickBackupFile();
+      if (!path || !attempt.currentTab()) return;
+      setImportMode('merge');
+      setImportPath(path);
+    } catch (err) {
+      if (!attempt.currentTab()) return;
+      logger.error('Failed to select backup:', err);
+      toast.error(toErrorMessage(err, 'تعذّر اختيار ملف النسخة الاحتياطية'));
+    } finally {
+      attempt.finish();
+    }
   };
 
   const handleConfirmImport = async () => {
-    if (!importJsonData || !isOpenRef.current) return;
-    const session = dialogSessionRef.current;
-    const generation = ++backupGenRef.current;
-    const isCurrent = () => isCurrentDialog(session) && generation === backupGenRef.current;
-    setBackupActionLoading(true);
-    setImportConfirmOpen(false);
+    if (!importPath) return;
+    const attempt = beginOperation('import');
+    if (!attempt) return;
+    const canvas = captureCanvasIdentity();
+    setImportPath(null);
     try {
-      await ImportBackup(importJsonData, importMode);
-      if (!isCurrent()) return;
-      toast.success('تم استيراد المشاريع');
-      fetchProjects();
+      const result = await ImportBackupFromPath(importPath, importMode, canvas.id ?? '');
+      const detached = result.currentProjectAffected && detachRetainedCanvas(canvas);
+      if (result.changed) refreshOpenLibrary();
+      if (!attempt.currentDialog()) return;
+      if (detached) setProjectName('');
+      if (result.changed) {
+        toast.success('تم استيراد المشاريع');
+      } else {
+        toast.info('لم تتغير مكتبة المشاريع');
+      }
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!attempt.currentDialog()) return;
       logger.error('Failed to import backup:', err);
       toast.error(toErrorMessage(err, 'فشل استيراد المشاريع'));
     } finally {
-      if (isCurrent()) {
-        setBackupActionLoading(false);
-        setImportJsonData('');
-      }
+      attempt.finish();
     }
   };
 
   const handleConfirmReset = async () => {
+    const attempt = beginOperation('reset');
+    if (!attempt) return;
+    const canvas = captureCanvasIdentity();
     setResetConfirmOpen(false);
-    setBackupActionLoading(true);
     try {
       await ResetLibrary();
+      const detached = detachRetainedCanvas(canvas);
+      refreshOpenLibrary();
+      if (!attempt.currentDialog()) return;
+      if (detached) setProjectName('');
       toast.success('تم تفريغ مكتبة المشاريع');
-      const state = useEditorStore.getState();
-      if (state.projectId || state.projectName) {
-        useEditorStore.setState({ projectId: null, projectName: null, isDirty: true });
-      }
-      setProjectName('');
-      await fetchProjects();
     } catch (err) {
+      if (!attempt.currentDialog()) return;
       logger.error('Failed to reset library:', err);
       toast.error(toErrorMessage(err, 'فشل تهيئة مكتبة المشاريع'));
     } finally {
-      setBackupActionLoading(false);
+      attempt.finish();
     }
   };
 
@@ -527,6 +513,7 @@ export function ProjectsDialog({
         {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
         <DialogContent
           showCloseButton={false}
+          aria-describedby={undefined}
           className="sm:max-w-[520px] bg-card border border-border/80 dark:border-white/10 shadow-fluent-16 rounded-xl p-5 sm:p-6 font-cairo fluent-specular"
           dir="rtl"
         >
@@ -546,11 +533,13 @@ export function ProjectsDialog({
               غير موجود على الأزرار و`aria-labelledby` على اللوح يشير لمعرّف غير
               موجود. صار الرأس tablist حقيقياً وكل لوح `role="tabpanel"` مربوط. */}
           <div className="w-full mt-4 font-cairo">
-            <FluentSegmentedControl<'save' | 'list' | 'backup'>
+            <FluentSegmentedControl<ProjectTab>
               layoutId="projects-dialog-tabs"
               idPrefix="projects-tabs"
-              value={activeTab as 'save' | 'list' | 'backup'}
+              value={activeTab}
               onChange={(nextTab) => {
+                if (nextTab === activeTab) return;
+                tabGenRef.current += 1;
                 setActiveTab(nextTab);
                 if (nextTab === 'list') {
                   fetchProjects();
@@ -598,15 +587,15 @@ export function ProjectsDialog({
                     value={projectName}
                     onChange={(e) => setProjectName(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSave()}
-                    disabled={isSavingProject}
+                    disabled={operation !== null}
                   />
                 </div>
                 <Button
                   className="w-full h-8 gap-2 mt-2 rounded-md font-semibold text-xs shadow-xs"
                   onClick={handleSave}
-                  disabled={isSavingProject}
+                  disabled={operation !== null}
                 >
-                  {isSavingProject ? (
+                  {operation === 'save' ? (
                     <>
                       <Spinner className="w-3.5 h-3.5" size={14} />
                       <span>جاري الحفظ ...</span>
@@ -718,6 +707,7 @@ export function ProjectsDialog({
                           <button
                             type="button"
                             onClick={() => handleLoad(project)}
+                            disabled={operation !== null}
                             className="min-w-0 flex-1 p-2.5 text-start cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
                             aria-label={`فتح المشروع ${project.name}`}
                           >
@@ -766,6 +756,7 @@ export function ProjectsDialog({
                               variant="ghost"
                               size="sm"
                               onClick={(e) => handleDelete(project.id, e)}
+                              disabled={operation !== null}
                               className="h-8 w-8 p-0 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                               aria-label="حذف"
                             >
@@ -788,28 +779,42 @@ export function ProjectsDialog({
                 className="space-y-4 py-2"
               >
                 <div className="space-y-3">
+                  {operation && (
+                    <p
+                      role="status"
+                      className="flex items-center gap-2 text-xs text-muted-foreground"
+                    >
+                      <Spinner className="h-3.5 w-3.5" size={14} />
+                      {operation === 'export'
+                        ? 'جاري التصدير ...'
+                        : operation === 'pick'
+                          ? 'جاري اختيار الملف ...'
+                          : operation === 'import'
+                            ? 'جاري الاستيراد ...'
+                            : operation === 'reset'
+                              ? 'جاري تهيئة المكتبة ...'
+                              : 'هناك عملية قيد التنفيذ ...'}
+                    </p>
+                  )}
                   <div className="p-3 border border-border/60 rounded-md bg-card shadow-xs flex items-center justify-between fluent-specular">
                     <div>
                       <h4 className="text-xs font-bold text-foreground/90">تصدير نسخة احتياطية</h4>
-                      <p className="text-xs text-muted-foreground">حفظ كل المشاريع في ملف JSON</p>
+                      <p className="text-xs text-muted-foreground">
+                        حفظ المشاريع وصورها المحلية في أرشيف واحد
+                      </p>
                     </div>
                     <Button
                       size="sm"
                       onClick={handleExportBackup}
-                      disabled={backupActionLoading || isFetchingProjects}
+                      disabled={operation !== null}
                       className="gap-1.5 h-8 px-3 rounded-md text-xs font-semibold shadow-xs"
                     >
-                      {backupActionLoading ? (
-                        <>
-                          <Spinner className="w-3.5 h-3.5" size={14} />
-                          <span>جاري التصدير ...</span>
-                        </>
-                      ) : (
-                        <>
-                          <DownloadSimple className="w-3.5 h-3.5 shrink-0" weight="bold" />
-                          <span>تصدير JSON</span>
-                        </>
-                      )}
+                      <DownloadSimple
+                        className="w-3.5 h-3.5 shrink-0"
+                        weight="bold"
+                        aria-hidden="true"
+                      />
+                      <span>تصدير النسخة</span>
                     </Button>
                   </div>
 
@@ -818,21 +823,24 @@ export function ProjectsDialog({
                       <h4 className="text-xs font-bold text-foreground/90">
                         استيراد نسخة احتياطية
                       </h4>
-                      <p className="text-xs text-muted-foreground">استعادة المشاريع من JSON</p>
+                      <p className="text-xs text-muted-foreground">
+                        استعادة أرشيف Grido أو نسخة JSON قديمة
+                      </p>
                     </div>
-                    <label className="cursor-pointer relative focus-within:outline-none focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background rounded-md">
-                      <span className="inline-flex items-center justify-center rounded-md text-xs font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80 h-8 px-3 gap-1.5">
-                        <UploadSimple className="w-3.5 h-3.5 shrink-0" weight="bold" />
-                        <span>رفع ملف</span>
-                      </span>
-                      <input
-                        type="file"
-                        accept=".json"
-                        onChange={handleImportFileChange}
-                        className="sr-only"
-                        disabled={backupActionLoading}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handlePickBackup}
+                      disabled={operation !== null}
+                      className="gap-1.5 h-8 px-3 rounded-md text-xs font-semibold shadow-xs"
+                    >
+                      <UploadSimple
+                        className="w-3.5 h-3.5 shrink-0"
+                        weight="bold"
+                        aria-hidden="true"
                       />
-                    </label>
+                      <span>اختيار ملف</span>
+                    </Button>
                   </div>
 
                   <div className="p-3 border rounded-md bg-destructive/5 border-destructive/20 flex items-center justify-between">
@@ -843,8 +851,10 @@ export function ProjectsDialog({
                     <Button
                       variant="destructive"
                       size="sm"
-                      onClick={() => setResetConfirmOpen(true)}
-                      disabled={backupActionLoading}
+                      onClick={() => {
+                        if (!inFlightRef.current) setResetConfirmOpen(true);
+                      }}
+                      disabled={operation !== null}
                       className="gap-1.5 h-8 px-3 rounded-md text-xs font-semibold shadow-xs"
                     >
                       <Trash className="w-3.5 h-3.5 shrink-0" weight="bold" />
@@ -918,9 +928,10 @@ export function ProjectsDialog({
       </Dialog>
 
       {/* تأكيد الاستيراد وخيارات الدمج/الاستبدال */}
-      <Dialog open={importConfirmOpen} onOpenChange={setImportConfirmOpen}>
+      <Dialog open={importPath !== null} onOpenChange={(next) => !next && setImportPath(null)}>
         <DialogContent
           showCloseButton={false}
+          aria-describedby={undefined}
           className="sm:max-w-[400px] p-5 sm:p-6 rounded-xl bg-card border border-border/80 dark:border-white/10 shadow-fluent-16"
           dir="rtl"
         >
@@ -935,7 +946,9 @@ export function ProjectsDialog({
             </div>
           </DialogHeader>
           <div className="space-y-4 py-2 font-cairo">
-            <p className="text-xs text-muted-foreground">الملف سليم. اختر طريقة الاستيراد:</p>
+            <p className="text-xs text-muted-foreground">
+              اختر طريقة الاستيراد. سيُفحص الملف قبل أي تغيير.
+            </p>
             <RadioGroup
               value={importMode}
               onValueChange={(val: string) => setImportMode(val as 'merge' | 'overwrite')}
@@ -963,24 +976,17 @@ export function ProjectsDialog({
             <DialogFooter className="flex justify-end gap-2 pt-2">
               <Button
                 variant="ghost"
-                onClick={() => setImportConfirmOpen(false)}
+                onClick={() => setImportPath(null)}
                 className="h-8 px-4 text-xs font-semibold rounded-md"
               >
                 إلغاء
               </Button>
               <Button
                 onClick={handleConfirmImport}
-                disabled={backupActionLoading}
+                disabled={operation !== null}
                 className="h-8 px-4 text-xs font-semibold rounded-md shadow-xs bg-primary-action hover:bg-primary-action-hover text-primary-foreground"
               >
-                {backupActionLoading ? (
-                  <>
-                    <Spinner className="w-3.5 h-3.5" size={14} />
-                    <span>جاري الاستيراد ...</span>
-                  </>
-                ) : (
-                  'استيراد'
-                )}
+                استيراد
               </Button>
             </DialogFooter>
           </div>

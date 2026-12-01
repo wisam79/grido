@@ -32,7 +32,8 @@ type App struct {
 	bgRemovalSvc    *service.BgRemovalService
 	scannerSvc      *service.ScannerDetectorService
 	quitCoordinator *service.QuitCoordinator
-	startupFile     string
+	fileOpenInbox   fileOpenInbox
+	prepareDesktop  func()
 }
 
 func NewApp(templates domain.CustomTemplateRepository) *App {
@@ -60,6 +61,10 @@ func NewApp(templates domain.CustomTemplateRepository) *App {
 
 // ServiceStartup يتم استدعاؤها تلقائياً بواسطة Wails v3 عند بدء تشغيل الخدمة
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	// Run has initialized the platform and has not launched deferred windows yet.
+	if a.prepareDesktop != nil {
+		a.prepareDesktop()
+	}
 	a.ctx = ctx
 	a.phoneBridgeSvc.SetContext(ctx)
 	if a.memorySvc != nil {
@@ -399,18 +404,15 @@ func (a *App) SelectExportDirectory() (string, error) {
 	return dirPath, nil
 }
 
-func (a *App) setStartupFile(filePath string) {
-	a.startupFile = filePath
-}
+// GetStartupFile is retained for older bindings. File-open requests are only
+// consumed by AckFileOpenRequest, never by this legacy one-shot endpoint.
+func (a *App) GetStartupFile() (string, error) { return "", nil }
 
-func (a *App) GetStartupFile() (string, error) {
-	if a.startupFile == "" {
-		return "", nil
-	}
-	f := a.startupFile
-	a.startupFile = ""
-	return a.mediaSvc.ProcessOpenedFile(f)
-}
+// PeekFileOpenRequest returns the oldest pending shell-open request without removing it.
+func (a *App) PeekFileOpenRequest() *FileOpenRequest { return a.fileOpenInbox.peek() }
+
+// AckFileOpenRequest removes the oldest request only when its ID matches.
+func (a *App) AckFileOpenRequest(id string) bool { return a.fileOpenInbox.ack(id) }
 
 func (a *App) StartPhoneBridge() (*service.BridgeInfo, error) {
 	return a.phoneBridgeSvc.Start()

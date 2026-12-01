@@ -1,10 +1,65 @@
+import { SetClipboardText } from '@bindings/grido/app';
+
 import { nextZIndex, normalizeSelection } from './types';
 import { sanitizeCanvasElementArray } from '../../../schema';
 import { uid } from '../../../utils';
 
 import type { ElementCross, ElementSlice } from './types';
-import type { CanvasElement, TextElement } from '../../types';
+import type { CanvasElement } from '../../types';
 import type { StateCreator } from 'zustand';
+
+export const GRIDO_CLIPBOARD_TYPE = 'web application/x-grido-elements+json';
+
+// Without custom clipboard support, only a non-text copy can carry an opaque
+// receipt in text/plain. A real text copy must remain readable in other apps.
+let plainClipboardReceipt: { token: string; elements: CanvasElement[] } | undefined;
+let clipboardWriteAttempt = 0;
+
+export function getElementsForClipboardReceipt(text: string): CanvasElement[] | undefined {
+  return plainClipboardReceipt?.token === text ? plainClipboardReceipt.elements : undefined;
+}
+
+async function writeElementsToClipboard(elements: CanvasElement[]) {
+  const attempt = ++clipboardWriteAttempt;
+  const text = elements.length === 1 && elements[0].type === 'text' ? elements[0].text : null;
+  const plainText = text ?? `GRIDO_CLIPBOARD:${uid()}`;
+  plainClipboardReceipt = text == null ? { token: plainText, elements } : undefined;
+  try {
+    const clipboard = navigator.clipboard;
+    if (
+      clipboard?.write &&
+      typeof ClipboardItem !== 'undefined' &&
+      (ClipboardItem.supports?.(GRIDO_CLIPBOARD_TYPE) ?? true)
+    ) {
+      await clipboard.write([
+        new ClipboardItem({
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
+          [GRIDO_CLIPBOARD_TYPE]: new Blob([JSON.stringify(elements)], {
+            type: 'application/x-grido-elements+json',
+          }),
+        }),
+      ]);
+      return;
+    }
+  } catch {
+    // Browsers can reject custom formats even when the ClipboardItem API exists.
+  }
+  if (attempt !== clipboardWriteAttempt) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(plainText);
+      return;
+    }
+  } catch {
+    // Try the desktop bridge when browser permissions are unavailable.
+  }
+  if (attempt !== clipboardWriteAttempt) return;
+  try {
+    await SetClipboardText(plainText);
+  } catch {
+    // The explicit in-app clipboard remains available.
+  }
+}
 
 export const createElementClipboardSlice: StateCreator<
   ElementCross,
@@ -24,19 +79,7 @@ export const createElementClipboardSlice: StateCreator<
     if (toCopy.length > 0) {
       const cloned = toCopy.map((el: CanvasElement) => ({ ...el }));
       set({ clipboardElements: cloned });
-
-      try {
-        if (cloned.length === 1 && cloned[0].type === 'text') {
-          const textVal = (cloned[0] as TextElement).text || '';
-          void navigator.clipboard?.writeText(textVal)?.catch(() => {});
-        } else {
-          void navigator.clipboard
-            ?.writeText('GRIDO_ELEMENTS:' + JSON.stringify(cloned))
-            ?.catch(() => {});
-        }
-      } catch {
-        // Safe fallback if clipboard write API fails or is restricted
-      }
+      void writeElementsToClipboard(cloned);
     }
   },
 
@@ -56,19 +99,7 @@ export const createElementClipboardSlice: StateCreator<
     const toCut = state.elements.filter((el: CanvasElement) => removableIds.includes(el.id));
     const cloned = toCut.map((el: CanvasElement) => ({ ...el }));
     set({ clipboardElements: cloned });
-
-    try {
-      if (cloned.length === 1 && cloned[0].type === 'text') {
-        const textVal = (cloned[0] as TextElement).text || '';
-        void navigator.clipboard?.writeText(textVal)?.catch(() => {});
-      } else {
-        void navigator.clipboard
-          ?.writeText('GRIDO_ELEMENTS:' + JSON.stringify(cloned))
-          ?.catch(() => {});
-      }
-    } catch {
-      // Safe fallback if clipboard write API fails
-    }
+    void writeElementsToClipboard(cloned);
 
     get().removeElements(removableIds);
   },
@@ -84,7 +115,7 @@ export const createElementClipboardSlice: StateCreator<
 
     const nextElements = [...state.elements];
     const newSelectedIds: string[] = [];
-    const groupMappings: Record<string, string> = {};
+    const groupMappings = new Map<string, string>();
 
     const sortedClipboard = [...clipboard].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
 
@@ -94,10 +125,8 @@ export const createElementClipboardSlice: StateCreator<
 
       let newGroupId = el.groupId;
       if (el.groupId) {
-        if (!groupMappings[el.groupId]) {
-          groupMappings[el.groupId] = uid();
-        }
-        newGroupId = groupMappings[el.groupId];
+        newGroupId = groupMappings.get(el.groupId) ?? uid();
+        groupMappings.set(el.groupId, newGroupId);
       }
 
       const pasted: CanvasElement = {

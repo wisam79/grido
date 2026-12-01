@@ -50,7 +50,7 @@ const (
 	maxCanvasPixels = 144_000_000
 	// maxCanvasSidePx أقصى طول لضلع واحد بالبكسل (سقف آمن لأبعاد gg/imaging).
 	maxCanvasSidePx = 65535
-	// Client-owned generation IDs are deliberately narrow: they cross IPC, become
+	// Client-owned job IDs are deliberately narrow: they cross IPC, become
 	// registry keys, and are echoed in cancellation errors/logs.
 	maxPrintJobIDLength = 96
 )
@@ -94,10 +94,42 @@ const printBatchBudgetBytes = 512 << 20 // 512 MiB
 // ربطاتها. لا تغيير على توقيعات الدوال المعرضة الحالية.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The direct-print client uses a fresh print-direct-* ID per submission. Remember
+// early cancellation for those IDs only, bounded by count and time, without
+// changing CancelPrintJob's not-found response for an unregistered job.
+const (
+	directPrintJobPrefix = "print-direct-"
+	earlyPrintCancelTTL  = time.Minute
+	maxEarlyPrintCancels = 128
+)
+
+type activePrintJob struct {
+	cancel context.CancelFunc
+	direct bool
+}
+
 var activePrintJobs = struct {
-	mu   sync.Mutex
-	jobs map[string]context.CancelFunc
-}{jobs: make(map[string]context.CancelFunc)}
+	mu          sync.Mutex
+	jobs        map[string]activePrintJob
+	earlyCancel map[string]time.Time
+}{jobs: make(map[string]activePrintJob), earlyCancel: make(map[string]time.Time)}
+
+func rememberEarlyPrintCancel(jobID string, now time.Time) {
+	// Caller holds activePrintJobs.mu.
+	var oldestID string
+	var oldest time.Time
+	for id, expiry := range activePrintJobs.earlyCancel {
+		if !expiry.After(now) {
+			delete(activePrintJobs.earlyCancel, id)
+		} else if oldestID == "" || expiry.Before(oldest) {
+			oldestID, oldest = id, expiry
+		}
+	}
+	if _, exists := activePrintJobs.earlyCancel[jobID]; !exists && len(activePrintJobs.earlyCancel) >= maxEarlyPrintCancels {
+		delete(activePrintJobs.earlyCancel, oldestID)
+	}
+	activePrintJobs.earlyCancel[jobID] = now.Add(earlyPrintCancelTTL)
+}
 
 // printJobSeq مولّد تفرد لمعرّفات المهام (زمنياً + عدّاد) ضد أي تصادم.
 var printJobSeq atomic.Int64
@@ -124,6 +156,10 @@ func generatedPrintJobID() string {
 // newPrintJob registers before semaphore acquisition so cancellation also reaches
 // queued jobs. A caller-supplied ID must be unique among active jobs.
 func newPrintJob(parent context.Context, requested string) (string, context.Context, context.CancelFunc, error) {
+	return registerPrintJob(parent, requested, false)
+}
+
+func registerPrintJob(parent context.Context, requested string, direct bool) (string, context.Context, context.CancelFunc, error) {
 	jobID, err := normalizeRequestedPrintJobID(requested)
 	if err != nil {
 		return "", nil, nil, err
@@ -139,9 +175,29 @@ func newPrintJob(parent context.Context, requested string) (string, context.Cont
 		cancel()
 		return "", nil, nil, fmt.Errorf("print job id is already active: %s", jobID)
 	}
-	activePrintJobs.jobs[jobID] = cancel
+	if expiry, exists := activePrintJobs.earlyCancel[jobID]; direct && exists {
+		delete(activePrintJobs.earlyCancel, jobID)
+		if expiry.After(time.Now()) {
+			cancel()
+		}
+	}
+	activePrintJobs.jobs[jobID] = activePrintJob{cancel: cancel, direct: direct}
 	activePrintJobs.mu.Unlock()
 	return jobID, ctx, cancel, nil
+}
+
+// PrintImageDirectGDI registers before any native work so the same scoped
+// cancellation API covers generation and direct submission, without an IPC change.
+func (s *PrintService) PrintImageDirectGDI(req domain.DirectPrintRequest) (int32, error) {
+	jobID, ctx, cancel, err := registerPrintJob(context.Background(), req.JobID, true)
+	if err != nil {
+		return 0, err
+	}
+	defer removePrintJob(jobID, cancel)
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.printImageDirectGDI(ctx, req)
 }
 
 // removePrintJob يمسح المهمة من السجل ويحرر موارد السياق — يُستدعى بـ defer
@@ -168,9 +224,9 @@ func completePrintJob(jobID string, ctx context.Context, cancel context.CancelFu
 	return nil
 }
 
-// CancelPrintJob يلغي مهمة توليد ورقة طباعة جارية بمعرّفها المسجّل — تتوقف
-// عند أول نقطة تحقق (انتظار الـsemaphore، بدء معالجة عنصر، حد الدفعة، قبل
-// الحفظ). معرّف غير موجود أو مهمة انتهت أصلاً = خطأ صريح واضح.
+// CancelPrintJob requests cooperative cancellation of one registered generation
+// or direct submission. It cannot guarantee cancellation after GDI commits;
+// a committed spool job must be cancelled using its printer and spool ID.
 func CancelPrintJob(jobID string) error {
 	validated, err := normalizeRequestedPrintJobID(jobID)
 	if err != nil {
@@ -180,9 +236,11 @@ func CancelPrintJob(jobID string) error {
 		return fmt.Errorf("print job id is empty")
 	}
 	activePrintJobs.mu.Lock()
-	cancel, ok := activePrintJobs.jobs[validated]
+	job, ok := activePrintJobs.jobs[validated]
 	if ok {
-		cancel()
+		job.cancel()
+	} else if strings.HasPrefix(validated, directPrintJobPrefix) {
+		rememberEarlyPrintCancel(validated, time.Now())
 	}
 	activePrintJobs.mu.Unlock()
 	if !ok {
@@ -200,8 +258,10 @@ func CancelPrintJob(jobID string) error {
 func CancelAllPrintJobs() error {
 	activePrintJobs.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(activePrintJobs.jobs))
-	for _, cancel := range activePrintJobs.jobs {
-		cancels = append(cancels, cancel)
+	for _, job := range activePrintJobs.jobs {
+		if !job.direct {
+			cancels = append(cancels, job.cancel)
+		}
 	}
 	activePrintJobs.mu.Unlock()
 	if len(cancels) == 0 {

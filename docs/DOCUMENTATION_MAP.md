@@ -70,9 +70,9 @@
 البلوك التالي يُفحص آلياً عبر `scripts/docs-gate.mjs` (عدد ملفات حتمي):
 
 ```docs-metrics
-vitest_test_files=193
+vitest_test_files=194
 e2e_spec_files=32
-go_test_files=69
+go_test_files=70
 docs_files=6
 ```
 
@@ -80,7 +80,7 @@ docs_files=6
 |---|---|---|
 | حالات Vitest | وفق آخر CI كامل (`45420018601` / `45384798172`) | `npm --prefix frontend run test` (في CI) |
 | حالات E2E | `32` ملف مواصفة (`chromium` + `firefox` + `webkit`) | `npx playwright test --list` (في CI) |
-| اختبارات Go | `69` ملفاً (`internal/` + الجذر) | `go test ./internal/... -list "^Test"` |
+| اختبارات Go | `70` ملفاً وفق نطاق البوابة | `go test ./internal/... -list "^Test"` |
 | حصص AI اليومية (UTC) | `free 5` / `pro 15` / `enterprise 50` | `internal/service/ai_service.go` + `frontend/src/lib/ai/quota.ts` |
 
 ---

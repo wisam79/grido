@@ -53,6 +53,59 @@ describe('usePrintLayout', () => {
     },
   );
 
+  it.each([
+    ['single', 'portrait', 2480, 3508, 210, 297],
+    ['collage', 'landscape', 3508, 2480, 297, 210],
+  ] as const)(
+    'uses the nominal A4 size for a rounded %s %s raster',
+    (mode, orientation, canvasWidth, canvasHeight, width, height) => {
+      const { result } = renderHook(() =>
+        usePrintLayout({
+          template: null,
+          printSettings: createMockPrintSettings({
+            paperId: 'a4',
+            paperWidthMM: 210,
+            paperHeightMM: 297,
+            dpi: 300,
+            marginMM: 0,
+            fitToPage: false,
+            orientation,
+          }),
+          canvasWidth,
+          canvasHeight,
+          mode,
+        }),
+      );
+      expect(result.current.imageWidthMM).toBe(width);
+      expect(result.current.imageHeightMM).toBe(height);
+      expect(result.current.grid.gridWidth).toBe(width);
+      expect(result.current.grid.gridHeight).toBe(height);
+    },
+  );
+
+  it('does not mistake genuine sub-millimeter overflow for nominal A4 rounding', () => {
+    const { result } = renderHook(() =>
+      usePrintLayout({
+        template: null,
+        printSettings: createMockPrintSettings({
+          paperId: 'a4',
+          paperWidthMM: 210,
+          paperHeightMM: 297,
+          dpi: 300,
+          marginMM: 0,
+          fitToPage: false,
+          orientation: 'portrait',
+        }),
+        canvasWidth: 2480,
+        canvasHeight: 3512,
+        mode: 'single',
+      }),
+    );
+    expect(result.current.originalImageHeightMM).toBeGreaterThan(297.1);
+    expect(result.current.imageHeightMM).toBe(297);
+    expect(result.current.imageWidthMM).toBeLessThan(210);
+  });
+
   it('preserves exact 1:1 physical dimensions for passport photos on A4 when fitToPage is false', () => {
     const printSettings = createMockPrintSettings({
       paperWidthMM: 210,

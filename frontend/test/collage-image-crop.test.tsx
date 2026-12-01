@@ -14,6 +14,7 @@ import {
 } from '../src/lib/canvas/canvas-interaction-store';
 import { captureStageBlob, isStageCaptureActive } from '../src/lib/canvas/konva-export-utils';
 import { useEditorStore } from '../src/lib/editor-store';
+import { getDocumentSession } from '../src/lib/io/document-session';
 
 import type Konva from 'konva';
 import type { Root } from 'react-dom/client';
@@ -524,6 +525,108 @@ describe('KonvaCollageImage — إطار الصورة داخل الخانة (ف�
     expect(node.isCached()).toBe(true);
   });
 
+  it.each(['holding', 'mounting late', 'releasing during capture'] as const)(
+    'captures the edited collage bitmap and preserves alpha/crop while %s',
+    async (scenario) => {
+      const node = await mountSlot({
+        srcW: 1000,
+        srcH: 500,
+        slotW: 300,
+        slotH: 200,
+        zoom: 2,
+        dragX: 40,
+        cropMode: 'centered',
+      });
+      const stage = node.getStage()!;
+      node.getParent()!.id('capture-target');
+      const edited = node.image();
+      const editedCrop = node.crop();
+      const originalSrc = `test://comparison-${scenario.replaceAll(' ', '-')}.png`;
+      imageDims.set(originalSrc, { w: 1000, h: 2000 });
+      const startHold = async () => {
+        await act(async () =>
+          useCanvasInteraction.setState({
+            originalImagePreview: {
+              kind: 'slot',
+              id: 'slot-probe',
+              editedSrc: 'test://crop-1000x500.png',
+              originalSrc,
+              session: getDocumentSession(),
+            },
+          }),
+        );
+        return waitFor(() => {
+          const images = stage.find<Konva.Image>('Image');
+          expect(images).toHaveLength(2);
+          expect(images[0]).toBe(node);
+          return images[1];
+        });
+      };
+      let preview = scenario === 'mounting late' ? undefined : await startHold();
+      if (preview) {
+        expect(node.opacity()).toBe(0); // Original alpha cannot reveal the edited pixels underneath.
+        expect(node.image()).toBe(edited);
+        expect(node.crop()).toEqual(editedCrop);
+        expect(preview.isVisible()).toBe(true);
+        expect(preview.isListening()).toBe(false);
+        expect(preview.crop()).toEqual({ x: 290, y: 833, width: 500, height: 333 });
+      }
+      let finishReadiness!: () => void;
+      const readiness = new Promise<void>((resolve) => {
+        finishReadiness = resolve;
+      });
+      const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+      Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: readiness } });
+      try {
+        let encode!: BlobCallback;
+        const toCanvas = vi.spyOn(stage, 'toCanvas').mockImplementation(() => {
+          expect(node.opacity()).toBe(1);
+          expect(node.image()).toBe(edited);
+          expect(node.crop()).toEqual(editedCrop);
+          expect(preview!.isVisible()).toBe(false);
+          const canvas = document.createElement('canvas');
+          canvas.toBlob = (callback) => {
+            encode = callback;
+          };
+          return canvas;
+        });
+        const result = captureStageBlob(stage, 2, 'image/png', undefined, undefined, {
+          readiness: { fonts: true, images: true },
+          useFullResolution: true,
+          requireImageNodeIds: ['capture-target'],
+          includeNodeIds: ['capture-target'],
+        });
+        await vi.waitFor(() => expect(isStageCaptureActive(stage)).toBe(true));
+        if (!preview) preview = await startHold();
+        expect(preview.isVisible()).toBe(false);
+        expect(node.opacity()).toBe(1);
+        expect(toCanvas).not.toHaveBeenCalled();
+        const readPreviewBitmap = vi.spyOn(preview, 'image');
+        finishReadiness();
+        await vi.waitFor(() => expect(encode).toBeTypeOf('function'));
+        expect(readPreviewBitmap).not.toHaveBeenCalled();
+        if (scenario === 'releasing during capture') act(() => resetCanvasInteraction());
+        encode(new Blob(['edited collage']));
+        await expect(result).resolves.toBeInstanceOf(Blob);
+        expect(node.image()).toBe(edited);
+        expect(node.crop()).toEqual(editedCrop);
+        if (scenario === 'releasing during capture') {
+          expect(stage.find('Image')).toEqual([node]);
+          expect(node.opacity()).toBe(1);
+        } else {
+          expect(preview.isVisible()).toBe(true);
+          expect(node.opacity()).toBe(0);
+          act(() => resetCanvasInteraction());
+          expect(stage.find('Image')).toEqual([node]);
+          expect(node.opacity()).toBe(1);
+        }
+      } finally {
+        if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts);
+        else Reflect.deleteProperty(document, 'fonts');
+      }
+    },
+  );
+
   it('captureStageBlob: يسلّسل لقطات المسرح نفسه قبل تعديل حالته', async () => {
     const node = await mountSlot({
       srcW: 1200,
@@ -767,7 +870,7 @@ describe('SlotProperties — حفظ قص خانة الكولاج', () => {
       zoom: 2,
     };
     useEditorStore.setState({ mode: 'collage', slots: [slot] });
-    const onUpdate = vi.fn();
+    const onUpdate = useEditorStore.getState().updateSlot;
     const pushHistory = vi.spyOn(useEditorStore.getState(), 'pushHistory');
 
     render(
@@ -779,7 +882,7 @@ describe('SlotProperties — حفظ قص خانة الكولاج', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'تأكيد القص التجريبي' }));
 
     await waitFor(() =>
-      expect(onUpdate).toHaveBeenCalledWith('slot-crop', {
+      expect(useEditorStore.getState().slots[0]).toMatchObject({
         imageSrc: 'data:image/png;base64,Y3JvcHBlZA==',
         dragX: 0,
         dragY: 0,

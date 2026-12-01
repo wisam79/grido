@@ -56,53 +56,6 @@ const (
 	tiffPlanarChunky         = 1
 )
 
-// encodeCMYKTIFF يرمّز صورة CMYK إلى TIFF بفصل أحبار حقيقي + وسوم الدقة.
-// يعيد خطأً صريحاً بدل ملف ناقص عند أي حالة غير صالحة (أبعاد صفرية أو DPI خارج الحد).
-// التوقيع ([]byte, error) محفوظ لموقع الاستدعاء في print_export.go — الغلاف
-// تمرير واحد فوق encodeCMYKTIFFToWriter: نسخة بايتات واحدة بلا تمرير حقن ثانٍ.
-func encodeCMYKTIFF(img *image.CMYK, dpi int) ([]byte, error) {
-	var buf writeSeekBuffer
-	if err := encodeCMYKTIFFToWriter(img, dpi, &buf); err != nil {
-		return nil, err
-	}
-	return buf.b, nil
-}
-
-// writeSeekBuffer مخزن قابل للبحث يجسّر io.WriteSeeker فوق شريحة بايتات —
-// بمؤشر كتابة صريح: الكتابة فوق محتوى قائم عند البحث للخلف (ترقيع الترويسة)
-// والإلحاق عند البحث للنهاية. يكفي حاجة المشفّر حصراً (لا يحذف نطاقات مفقودة).
-type writeSeekBuffer struct {
-	b   []byte
-	pos int
-}
-
-func (s *writeSeekBuffer) Write(p []byte) (int, error) {
-	end := s.pos + len(p)
-	if end > len(s.b) {
-		s.b = append(s.b, make([]byte, end-len(s.b))...)
-	}
-	copy(s.b[s.pos:end], p)
-	s.pos = end
-	return len(p), nil
-}
-
-func (s *writeSeekBuffer) Seek(offset int64, whence int) (int64, error) {
-	switch whence {
-	case io.SeekStart:
-		s.pos = int(offset)
-	case io.SeekCurrent:
-		s.pos += int(offset)
-	case io.SeekEnd:
-		s.pos = len(s.b) + int(offset)
-	default:
-		return 0, fmt.Errorf("writeSeekBuffer: invalid whence %d", whence)
-	}
-	if s.pos < 0 || s.pos > len(s.b) {
-		return 0, fmt.Errorf("writeSeekBuffer: seek offset %d out of range [0,%d]", s.pos, len(s.b))
-	}
-	return int64(s.pos), nil
-}
-
 // encodeCMYKTIFFToWriter يكتب TIFF مباشرة على io.Writer متدفق (ملف مؤقت مفتوح
 // عبر utils.CreateAtomic مثلاً) — بلا أي buffer بحجم الملف كاملاً وبلا نسخة
 // ثانية لحقن الوسوم. يتطلب io.WriteSeeker لترقيع إزاحة IFD0 في الترويسة

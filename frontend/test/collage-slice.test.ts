@@ -18,6 +18,19 @@ import { COLLAGE_TEMPLATES } from '../src/lib/templates/collage-templates';
 
 import type { CanvasSlot, CollageTemplate } from '../src/lib/store/types';
 
+vi.mock('../src/lib/templates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/templates')>();
+  return { ...actual, computeDynamicCollageCells: vi.fn(actual.computeDynamicCollageCells) };
+});
+
+const PHYSICAL_SPACING_TEMPLATE: CollageTemplate = {
+  id: 'physical-spacing',
+  name: 'Physical spacing',
+  slots: 2,
+  cells: [],
+  physicalLayout: { type: 'visa', rows: 1, cols: 2, align: 'top-left' },
+};
+
 // محاكاة Image بأبعاد تعكس اسم الصورة (portrait=أطول، landscape=أعرض)
 // — يتيح اختبار منطق إعادة ضبط القص عند تغيّر نسبة الأبعاد
 class FakeImage {
@@ -131,13 +144,7 @@ describe('CollageSlice Unit Tests', () => {
     { gap: 18, margin: 0 },
     { gap: 18, margin: 14 },
   ])('retains explicit spacing through template selection: %j', ({ gap, margin }) => {
-    const physical: CollageTemplate = {
-      id: 'physical-spacing',
-      name: 'Physical spacing',
-      slots: 2,
-      cells: [],
-      physicalLayout: { type: 'visa', rows: 1, cols: 2, align: 'top-left' },
-    };
+    const physical = PHYSICAL_SPACING_TEMPLATE;
     useEditorStore.setState({ collageGap: gap, collageMargin: margin });
     useEditorStore.getState().setCollageTemplate(physical);
     const state = useEditorStore.getState();
@@ -757,74 +764,148 @@ describe('CollageSlice Unit Tests', () => {
     expect(renderedRects()).toEqual(updated);
   });
 
-  it('clamps the physical-layout margin like manual layouts so cells stay positive', () => {
+  it('rebuilds physical cells from the clamped margin on both spacing paths', () => {
     const tmpl = COLLAGE_TEMPLATES.find((t) => t.physicalLayout?.type === 'iq-national-id')!;
     // ورقة 4×6 إنش (102×152 مم) — هامش 100 مم كان يولّد خلايا سالبة على هذا القياس
-    useEditorStore.setState({
-      mode: 'collage',
-      collageTemplate: tmpl,
-      canvasWidth: 1205,
-      canvasHeight: 1800,
-    });
-    const hugeMarginPx = (100 / 25.4) * 300;
-
-    useEditorStore.getState().previewCollageMargin(hugeMarginPx);
-    const previewed = useEditorStore.getState().collageMargin;
-    expect(previewed).toBeLessThan(hugeMarginPx);
-    expect(previewed).toBeGreaterThan(0);
-
-    useEditorStore.getState().commitCollageSpacing();
-    const slots = useEditorStore.getState().slots;
-    expect(slots.length).toBeGreaterThan(0);
-    expect(slots.every((s) => s.w > 0 && s.h > 0)).toBe(true);
-  });
-
-  it('previewCollageGap does not rebuild slots and commitCollageSpacing remaps once to the direct-call geometry', () => {
-    const tmpl = COLLAGE_TEMPLATES.find((t) => t.physicalLayout)!;
     useEditorStore.getState().setCollageTemplate(tmpl);
-    const before = useEditorStore.getState().slots;
-    const beforeGap = useEditorStore.getState().collageGap;
-    const nextGap = beforeGap + 8;
+    useEditorStore.setState({ canvasWidth: 1205, canvasHeight: 1800 });
+    const before = useEditorStore.getState();
+    const hugeMarginPx = mmToPx(100, 300);
 
-    // المعاينة: قيمة عابرة فقط — مصفوفة الخلايا وكائناتها بمراجعها الأصلية
-    useEditorStore.getState().previewCollageGap(nextGap);
+    before.setCollageMargin(hugeMarginPx);
+    const direct = useEditorStore.getState();
+    expect(direct.collageMargin).toBeLessThan(hugeMarginPx);
+    expect(direct.collageMargin).toBeGreaterThan(0);
+    expect(direct.slots).not.toBe(before.slots);
+    expect(direct.slots.length).toBeGreaterThan(0);
+    expect(direct.slots.every((s) => s.w > 0 && s.h > 0)).toBe(true);
+
+    useEditorStore.setState(before);
+    before.previewCollageMargin(hugeMarginPx);
     const previewed = useEditorStore.getState();
-    expect(previewed.collageGap).toBe(nextGap);
-    expect(previewed.slots).toBe(before);
-    before.forEach((slot, index) => expect(previewed.slots[index]).toBe(slot));
-
-    // التثبيت: إعادة مطابقة واحدة بجيومترية مطابقة للاستدعاء المباشر القديم
-    // (setCollageGap كان يبني نفس الخلايا عبر computeDynamicCollageCells + remapSlotsToCells)
+    expect(previewed.collageMargin).toBe(direct.collageMargin);
+    expect(previewed.slots).toBe(before.slots);
     previewed.commitCollageSpacing();
-    const committed = useEditorStore.getState();
-    const dpi = getEffectiveDpi(
-      committed.canvasWidth,
-      committed.canvasHeight,
-      committed.printSettings.dpi,
-    );
-    const expected = computeDynamicCollageCells(
-      tmpl,
-      committed.canvasWidth,
-      committed.canvasHeight,
-      dpi,
-      nextGap,
-      committed.collageMargin,
-    )!;
-    expect(committed.slots.map(({ x, y, w, h }) => ({ x, y, w, h }))).toEqual(expected);
+    expect(useEditorStore.getState().slots).toEqual(direct.slots);
   });
 
-  it('previewCollageMargin does not rebuild slots for a physical layout', () => {
-    const tmpl = COLLAGE_TEMPLATES.find((t) => t.physicalLayout)!;
-    useEditorStore.getState().setCollageTemplate(tmpl);
-    const before = useEditorStore.getState().slots;
-    const nextMargin = useEditorStore.getState().collageMargin + 6;
+  it.each([
+    { spacing: 'gap', requested: 28, stored: 28 },
+    { spacing: 'gap', requested: 0, stored: 0 },
+    { spacing: 'gap', requested: -8, stored: 0 },
+    { spacing: 'margin', requested: 18, stored: 18 },
+    { spacing: 'margin', requested: 0, stored: 0 },
+  ])(
+    'applies physical $spacing=$requested directly or on preview commit without adding history',
+    ({ spacing, requested, stored }) => {
+      useEditorStore.setState({ collageGap: 20, collageMargin: 12 });
+      useEditorStore.getState().setCollageTemplate(PHYSICAL_SPACING_TEMPLATE);
+      const before = useEditorStore.getState();
+      const firstSlot = before.slots[0];
+      const field = spacing === 'gap' ? 'collageGap' : 'collageMargin';
+      const setSpacing = spacing === 'gap' ? before.setCollageGap : before.setCollageMargin;
+      const previewSpacing =
+        spacing === 'gap' ? before.previewCollageGap : before.previewCollageMargin;
+      const computeCells = vi.mocked(computeDynamicCollageCells);
+      const { canvasWidth, canvasHeight } = before;
+      const dpi = getEffectiveDpi(canvasWidth, canvasHeight, before.printSettings.dpi);
+      computeCells.mockClear();
 
-    useEditorStore.getState().previewCollageMargin(nextMargin);
+      setSpacing(requested);
+      const direct = useEditorStore.getState();
+      expect(direct[field]).toBe(stored);
+      expect(direct.slots).not.toBe(before.slots);
+      expect(direct.history).toBe(before.history);
+      expect(direct.historyIndex).toBe(before.historyIndex);
+      expect(computeCells).toHaveBeenCalledExactlyOnceWith(
+        PHYSICAL_SPACING_TEMPLATE,
+        canvasWidth,
+        canvasHeight,
+        dpi,
+        spacing === 'gap' ? requested : before.collageGap,
+        direct.collageMargin,
+      );
+      const [first, second] = renderedRects(direct);
+      expect(first.left).toBeCloseTo(direct.collageMargin, 8);
+      expect(second.left - first.left - first.width).toBeCloseTo(direct.collageGap, 8);
 
-    const previewed = useEditorStore.getState();
-    expect(previewed.collageMargin).toBe(nextMargin);
-    expect(previewed.slots).toBe(before);
-  });
+      useEditorStore.setState(before);
+      computeCells.mockClear();
+      previewSpacing(requested);
+      const previewed = useEditorStore.getState();
+      expect(previewed[field]).toBe(stored);
+      expect(previewed.slots).toBe(before.slots);
+      expect(previewed.slots[0]).toBe(firstSlot);
+      expect(previewed.history).toBe(before.history);
+      expect(previewed.historyIndex).toBe(before.historyIndex);
+      expect(computeCells).not.toHaveBeenCalled();
+
+      previewed.commitCollageSpacing();
+      const committed = useEditorStore.getState();
+      expect(computeCells).toHaveBeenCalledExactlyOnceWith(
+        PHYSICAL_SPACING_TEMPLATE,
+        canvasWidth,
+        canvasHeight,
+        dpi,
+        direct.collageGap,
+        direct.collageMargin,
+      );
+      expect(committed.slots).not.toBe(before.slots);
+      expect(committed.slots).toEqual(direct.slots);
+      expect(committed.history).toBe(before.history);
+      expect(committed.historyIndex).toBe(before.historyIndex);
+    },
+  );
+
+  it.each(['gap', 'margin'] as const)(
+    'clamps manual %s at the 1 mm slot bound without remapping',
+    (spacing) => {
+      const { dpi } = setupManualSizeCase(false);
+      useEditorStore.getState().updateSlot('a', { w: 0.02 });
+      const before = useEditorStore.getState();
+      const field = spacing === 'gap' ? 'collageGap' : 'collageMargin';
+      const setSpacing = spacing === 'gap' ? before.setCollageGap : before.setCollageMargin;
+      const previewSpacing =
+        spacing === 'gap' ? before.previewCollageGap : before.previewCollageMargin;
+      const requested = 2000;
+
+      setSpacing(requested);
+      const direct = useEditorStore.getState();
+      expect(direct[field]).toBeGreaterThan(0);
+      expect(direct[field]).toBeLessThan(requested);
+      expect(renderedRects(direct)[0].width).toBeCloseTo(mmToPx(1, dpi), 8);
+      expect(direct.slots).toBe(before.slots);
+      expect(direct.history).toBe(before.history);
+
+      useEditorStore.setState(before);
+      previewSpacing(requested);
+      const previewed = useEditorStore.getState();
+      expect(previewed[field]).toBe(direct[field]);
+      expect(previewed.slots).toBe(before.slots);
+      expect(previewed.history).toBe(before.history);
+      previewed.commitCollageSpacing();
+      expect(useEditorStore.getState()).toBe(previewed);
+    },
+  );
+
+  it.each([{ mode: 'single' as const }, { canvasWidth: 0 }])(
+    'retains physical slot references when spacing cannot remap: %j',
+    (patch) => {
+      useEditorStore.getState().setCollageTemplate(PHYSICAL_SPACING_TEMPLATE);
+      useEditorStore.setState(patch);
+      const before = useEditorStore.getState();
+      const firstSlot = before.slots[0];
+
+      before.setCollageGap(24);
+      before.setCollageMargin(16);
+      const after = useEditorStore.getState();
+      expect(after.slots).toBe(before.slots);
+      expect(after.slots[0]).toBe(firstSlot);
+      expect(after.history).toBe(before.history);
+      after.commitCollageSpacing();
+      expect(useEditorStore.getState()).toBe(after);
+    },
+  );
 
   it('applySlotMoves applies multi-slot moves in one step and skips unchanged slots by reference', () => {
     setupSlotGrid();
@@ -1108,6 +1189,30 @@ describe('CollageSlice Unit Tests', () => {
     // دفعة واحدة = خطوة تراجع واحدة فقط
     expect(after.historyIndex).toBe(before + 1);
   });
+
+  it.each(['history rollover', 'document replacement'] as const)(
+    'uses document identity, not the first history entry, during a batch: %s',
+    async (change) => {
+      const slot = setupCollage();
+      useEditorStore.getState().updateSlot(slot.id, { imageSrc: 'original-portrait.png' });
+      const before = useEditorStore.getState();
+      const pending = before.setSlotImagesBatch([{ slotId: slot.id, src: 'batch-landscape.png' }]);
+      if (change === 'history rollover') {
+        for (let i = 0; i < 31; i++) {
+          useEditorStore.setState({ backgroundColor: `#${i.toString(16).padStart(6, '0')}` });
+          useEditorStore.getState().pushHistory();
+        }
+        expect(useEditorStore.getState().history[0]).not.toBe(before.history[0]);
+      } else {
+        before.reset();
+        useEditorStore.setState({ slots: before.slots, mode: before.mode });
+      }
+      expect(await pending).toBe(change === 'history rollover' ? 1 : 0);
+      expect(useEditorStore.getState().slots[0].imageSrc).toBe(
+        change === 'history rollover' ? 'batch-landscape.png' : 'original-portrait.png',
+      );
+    },
+  );
 
   it('resets zoom and drag of replaced slots whose aspect changed', async () => {
     const state = useEditorStore.getState();

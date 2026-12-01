@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -46,26 +46,21 @@ import {
   getSlotRect,
   isBakedCollageLayout,
 } from '@/lib/canvas/collage-geometry';
+import { captureSlotCrop } from '@/lib/canvas/image-crop-commit';
 import { mmToPx, pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { SLOT_MAX_ZOOM, SLOT_MIN_ZOOM } from '@/lib/export/export-primitives';
-import { getDocumentSession } from '@/lib/io/document-session';
 import { isAutoFillGridEnabled, setAutoFillGridEnabled } from '@/lib/local-prefs';
-import { createLogger } from '@/lib/logger';
 import { getEffectiveDpi, IMAGE_FILTERS, filterShortName } from '@/lib/templates';
 import { cn } from '@/lib/utils';
-import { wailsIsDesktop } from '@/lib/wails-env';
-import { toErrorMessage } from '@/lib/wails-error';
 
 import { ColorField, ColorPanel } from './color-panel';
+import { ImageFilterGrid } from './element/shared/image-filter-grid';
 import { ButtonProgressBar, ImageFilterSliders } from './element/shared/image-filter-sliders';
-import { SaveImageFromBase64 } from '../../../../wailsjs/go/main/App';
 import type { PhotoGridType } from '@/components/editor/panels/collage/collage-grid-math';
 
 import type { CanvasSlot } from '@/lib/editor-store';
 import type { CollageSlotSizeError } from '@/lib/store/slices/collage-slice';
-
-const logger = createLogger('slot-properties');
 
 const CropDialog = lazy(() =>
   import('../dialogs/crop-dialog').then((module) => ({ default: module.CropDialog })),
@@ -462,7 +457,8 @@ export const SlotProperties = React.memo(function SlotProperties({
       flipSlotY: state.flipSlotY,
     })),
   );
-  const [cropOpen, setCropOpen] = useState(false);
+  const [cropTarget, setCropTarget] = useState<ReturnType<typeof captureSlotCrop>>(null);
+  useLayoutEffect(() => () => cropTarget?.cancel(), [cropTarget]);
   const [lockSlotAspect, setLockSlotAspect] = useState(false);
   const [autoFill, setAutoFill] = useState(isAutoFillGridEnabled);
 
@@ -668,7 +664,7 @@ export const SlotProperties = React.memo(function SlotProperties({
                       variant="outline"
                       size="icon"
                       className="h-8 w-full border-border/60 shadow-none cursor-pointer hover:bg-primary/5 hover:border-primary/40"
-                      onClick={() => setCropOpen(true)}
+                      onClick={() => setCropTarget(captureSlotCrop(slot.id))}
                       aria-label="قص الصورة"
                     >
                       <Crop className="size-4 text-primary shrink-0" weight="bold" />
@@ -936,43 +932,14 @@ export const SlotProperties = React.memo(function SlotProperties({
                 ) : undefined
               }
             >
-              <div className="grid grid-cols-3 gap-1.5">
-                {IMAGE_FILTERS.map((filter) => {
-                  const isActive = (slot.filter || 'none') === filter.id;
-                  return (
-                    <button
-                      key={filter.id}
-                      type="button"
-                      onClick={() => {
-                        onUpdate(slot.id, { filter: filter.id });
-                        useEditorStore.getState().pushHistory();
-                      }}
-                      aria-pressed={isActive}
-                      aria-label={filter.name}
-                      title={filter.name}
-                      className={cn(
-                        'flex flex-col items-center gap-1 p-1 rounded-md border transition-colors duration-150 cursor-pointer',
-                        'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
-                        isActive
-                          ? 'border-primary bg-primary/10 text-primary font-semibold'
-                          : 'border-border/60 bg-card/60 hover:bg-accent/60 text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      <span className="w-full aspect-4/3 rounded-sm overflow-hidden shrink-0 border border-foreground/10 bg-muted relative">
-                        <img
-                          src={slot.imageSrc}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          style={{ filter: filter.css }}
-                        />
-                      </span>
-                      <span className="text-mini w-full text-center leading-tight truncate px-0.5">
-                        {filterShortName(filter.name)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <ImageFilterGrid
+                imageSrc={slot.imageSrc}
+                activeFilter={slot.filter}
+                onSelect={(filter) => {
+                  onUpdate(slot.id, { filter });
+                  useEditorStore.getState().pushHistory();
+                }}
+              />
             </FluentSection>
           ) : (
             <div className="py-8 text-center text-xs text-muted-foreground select-none">
@@ -983,46 +950,19 @@ export const SlotProperties = React.memo(function SlotProperties({
       </Tabs>
 
       {/* حوار القص */}
-      {slot.imageSrc && cropOpen && (
+      {cropTarget && (
         <Suspense fallback={null}>
           <CropDialog
-            open={cropOpen}
-            onOpenChange={setCropOpen}
-            imageSrc={slot.imageSrc}
-            originalImageSrc={slot.originalImageSrc}
-            onCropSave={async (cropped, _dims, isActive) => {
-              const session = getDocumentSession();
-              const isCurrent = () =>
-                (!isActive || isActive()) &&
-                session === getDocumentSession() &&
-                useEditorStore.getState().slots.find((item) => item.id === slot.id)?.imageSrc ===
-                  slot.imageSrc;
-              try {
-                if (!isCurrent()) return false;
-                let localPath = cropped;
-                if (wailsIsDesktop() && cropped.startsWith('data:image/')) {
-                  localPath = await SaveImageFromBase64(cropped);
-                }
-                if (!isCurrent()) return false;
-                onUpdate(slot.id, {
-                  imageSrc: localPath,
-                  dragX: 0,
-                  dragY: 0,
-                  zoom: 1,
-                  cropMode: 'centered',
-                  originalImageSrc: slot.originalImageSrc || slot.imageSrc,
-                });
-                useEditorStore.getState().pushHistory();
-                setCropOpen(false);
-                return true;
-              } catch (err) {
-                if (isCurrent()) {
-                  logger.error('Failed to save cropped slot image:', err);
-                  toast.error(toErrorMessage(err, 'فشل حفظ القص'));
-                }
-                return false;
+            open
+            onOpenChange={(open) => {
+              if (!open) {
+                cropTarget.cancel();
+                setCropTarget(null);
               }
             }}
+            imageSrc={cropTarget.imageSrc}
+            originalImageSrc={cropTarget.originalImageSrc}
+            onCropSave={cropTarget.onSave}
           />
         </Suspense>
       )}

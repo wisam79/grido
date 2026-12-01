@@ -49,6 +49,7 @@ import { WORKSPACE_EVENTS } from '@/lib/workspace-events';
 export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const recoveryReady = useAutoSave();
 
   const {
     isInitializing,
@@ -57,7 +58,7 @@ export default function App() {
     crashReport,
     handleRecoverCrash,
     handleDismissCrash,
-  } = useAppBootstrap();
+  } = useAppBootstrap(recoveryReady);
 
   const panelsHook = useWorkspacePanels();
   const isCompactWorkspace = panelsHook.breakpoint === 'compact';
@@ -114,7 +115,6 @@ export default function App() {
   const { isMaximized, isFocused, handleMinimize, handleMaximize, handleClose } =
     useWindowControls();
 
-  useAutoSave();
   usePhoneBridgeListener();
   const { quitState, retryQuitSave, cancelQuit, quitWithoutSaving } = useQuitProtocol();
 

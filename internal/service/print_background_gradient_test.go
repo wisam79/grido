@@ -183,6 +183,44 @@ func TestPrintJobID_IsSafeUniqueAndCallerCancelable(t *testing.T) {
 	}
 }
 
+func TestDirectPrintJob_CancelBeforeRegistration(t *testing.T) {
+	jobID := directPrintJobPrefix + "early-cancel-test"
+	if err := CancelPrintJob(jobID); err == nil {
+		t.Fatal("unregistered job should not be reported as canceled")
+	}
+	// An empty request would fail native validation. Cancellation must win first.
+	id, err := NewPrintService().PrintImageDirectGDI(domain.DirectPrintRequest{JobID: jobID})
+	if id != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-canceled direct submission = %d, %v", id, err)
+	}
+	unrelatedID, unrelated, cancel, err := newPrintJob(context.Background(), directPrintJobPrefix+"unrelated-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removePrintJob(unrelatedID, cancel)
+	if err := unrelated.Err(); err != nil {
+		t.Fatalf("unrelated job canceled: %v", err)
+	}
+}
+
+func TestDirectPrintJob_UsesScopedCancellationOnly(t *testing.T) {
+	id, ctx, cancel, err := registerPrintJob(context.Background(), directPrintJobPrefix+"scoped-only-test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removePrintJob(id, cancel)
+	_ = CancelAllPrintJobs()
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("legacy bulk cancellation reached a direct job: %v", err)
+	}
+	if err := CancelPrintJob(id); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("scoped direct cancellation = %v", ctx.Err())
+	}
+}
+
 func TestCompletePrintJob_ClosesCancellationRace(t *testing.T) {
 	id, ctx, cancel, err := newPrintJob(context.Background(), "complete-race")
 	if err != nil {

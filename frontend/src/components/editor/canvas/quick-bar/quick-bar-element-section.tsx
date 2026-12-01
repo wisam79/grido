@@ -25,6 +25,7 @@ import { hasCustomImageCrop } from '@/lib/export/export-primitives';
 import { cn } from '@/lib/utils';
 
 import { QuickBarGroup } from './quick-bar-group';
+import { useHoldToPreviewOriginal } from './use-hold-to-preview-original';
 
 import type { CanvasElement } from '@/lib/store/types';
 
@@ -51,28 +52,10 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
   );
   const isLocked = element.locked === true;
 
-  // 🛡️ أمان المعاينة المستمرة: فكّ التركيب أثناء الضغط أو ضغط متكرر
-  // كان يُبقي صورة المعاينة دائمة بلا تراجع — الاستعادة عند التنظيف.
-  const holdRef = React.useRef<{
-    id: string;
-    src: string | undefined;
-    previewSrc: string | undefined;
-  } | null>(null);
-  const holdCleanupRef = React.useRef<(() => void) | null>(null);
-  const updateElementRef = React.useRef(updateElement);
-  updateElementRef.current = updateElement;
-  React.useEffect(
-    () => () => {
-      holdCleanupRef.current?.();
-      holdCleanupRef.current = null;
-      const hold = holdRef.current;
-      holdRef.current = null;
-      const live = useEditorStore.getState().elements.find((el) => el.id === hold?.id);
-      if (hold && live?.type === 'image' && live.imageSrc === hold.previewSrc) {
-        updateElementRef.current(hold.id, { imageSrc: hold.src });
-      }
-    },
-    [element.id],
+  const holdToPreviewOriginal = useHoldToPreviewOriginal(
+    'element',
+    element.id,
+    element.type === 'image' ? element : undefined,
   );
 
   return (
@@ -322,41 +305,7 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                 <Button
                   variant="ghost"
                   size="sm"
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.preventDefault();
-                    holdCleanupRef.current?.();
-                    const curr = holdRef.current ? holdRef.current.src : element.imageSrc;
-                    holdRef.current = {
-                      id: element.id,
-                      src: curr,
-                      previewSrc: element.originalImageSrc,
-                    };
-                    updateElement(element.id, { imageSrc: element.originalImageSrc });
-                    const cleanup = () => {
-                      window.removeEventListener('mouseup', restore);
-                      window.removeEventListener('pointerup', restore);
-                      window.removeEventListener('pointercancel', restore);
-                      window.removeEventListener('blur', restore);
-                      holdCleanupRef.current = null;
-                    };
-                    const restore = () => {
-                      cleanup();
-                      const hold = holdRef.current;
-                      holdRef.current = null;
-                      const live = useEditorStore
-                        .getState()
-                        .elements.find((el) => el.id === hold?.id);
-                      if (hold && live?.type === 'image' && live.imageSrc === hold.previewSrc) {
-                        updateElementRef.current(hold.id, { imageSrc: hold.src });
-                      }
-                    };
-                    holdCleanupRef.current = cleanup;
-                    window.addEventListener('mouseup', restore);
-                    window.addEventListener('pointerup', restore);
-                    window.addEventListener('pointercancel', restore);
-                    window.addEventListener('blur', restore);
-                  }}
+                  onPointerDown={holdToPreviewOriginal}
                   aria-label="معاينة الصورة الأصلية"
                   className="h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10 select-none active:bg-primary-action active:text-primary-foreground"
                 >

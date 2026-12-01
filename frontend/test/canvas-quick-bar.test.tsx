@@ -13,8 +13,15 @@ import {
   resetCanvasInteraction,
 } from '../src/lib/canvas/canvas-interaction-store';
 import { useEditorStore } from '../src/lib/editor-store';
+import { advanceDocumentSession } from '../src/lib/io/document-session';
 
 const originalMaskAction = useEditorStore.getState().maskSelectedImageWithShape;
+
+function pressOriginalPreview(button = 0) {
+  const event = new Event('pointerdown', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'button', { value: button });
+  fireEvent(screen.getByLabelText('معاينة الصورة الأصلية'), event);
+}
 
 describe('CanvasQuickBar Component Tests', () => {
   beforeEach(() => {
@@ -29,7 +36,7 @@ describe('CanvasQuickBar Component Tests', () => {
   });
 
   it.each(['element', 'slot'] as const)(
-    'restores %s preview on target change and does not overwrite a concurrent replacement',
+    'invalidates the %s preview on a target, source, or document change',
     (kind) => {
       const first = { id: 'first', imageSrc: 'edited.png', originalImageSrc: 'original.png' };
       const second = {
@@ -78,59 +85,100 @@ describe('CanvasQuickBar Component Tests', () => {
         const element = useEditorStore.getState().elements.find((el) => el.id === id);
         return element?.type === 'image' ? element.imageSrc : undefined;
       };
-      const pointerDown = (button = 0) => {
-        const event = new Event('pointerdown', { bubbles: true });
-        Object.defineProperty(event, 'button', { value: button });
-        fireEvent(screen.getByLabelText('معاينة الصورة الأصلية'), event);
-      };
+      const preview = () => useCanvasInteraction.getState().originalImagePreview;
       const view = render(section(first.id));
-      pointerDown(2);
+      pressOriginalPreview(2);
+      expect(preview()).toBeNull();
+      pressOriginalPreview();
       expect(source(first.id)).toBe('edited.png');
-      pointerDown();
-      expect(source(first.id)).toBe('original.png');
+      expect(preview()).toMatchObject({ id: first.id, kind, originalSrc: 'original.png' });
       view.rerender(section(second.id));
-      expect(source(first.id)).toBe('edited.png');
-      pointerDown();
-      expect(source(second.id)).toBe('second-original.png');
+      expect(preview()).toBeNull();
+      pressOriginalPreview();
+      expect(preview()).toMatchObject({ id: second.id, originalSrc: 'second-original.png' });
       act(() => {
         if (kind === 'element')
           useEditorStore.getState().updateElement(second.id, { imageSrc: 'replacement.png' });
         else useEditorStore.getState().updateSlot(second.id, { imageSrc: 'replacement.png' });
       });
+      expect(preview()).toBeNull();
       fireEvent(window, new Event('blur'));
       expect(source(second.id)).toBe('replacement.png');
+
+      view.rerender(section(second.id));
+      pressOriginalPreview();
+      expect(preview()?.editedSrc).toBe('replacement.png');
+      act(() => {
+        // Like loading a project, even if it contains the same id and sources.
+        advanceDocumentSession();
+        useEditorStore.setState({ projectName: 'new document' });
+      });
+      expect(preview()).toBeNull();
       view.unmount();
       expect(source(second.id)).toBe('replacement.png');
     },
   );
 
-  it.each(['pointerup', 'pointercancel', 'blur'] as const)(
-    'restores original-image comparison on %s without history mutation',
-    (event) => {
-      selectSingleImage();
-      act(() =>
-        useEditorStore.getState().updateElement('el-1', { originalImageSrc: 'original.png' }),
-      );
-      const history = useEditorStore.getState().history;
-      const view = render(
-        <TooltipProvider>
-          <CanvasQuickBar />
-        </TooltipProvider>,
-      );
-      const down = new Event('pointerdown', { bubbles: true });
-      Object.defineProperty(down, 'button', { value: 0 });
-      fireEvent(screen.getByLabelText('معاينة الصورة الأصلية'), down);
-      const currentImageSrc = () => {
-        const element = useEditorStore.getState().elements[0];
-        return element?.type === 'image' ? element.imageSrc : undefined;
-      };
-      expect(currentImageSrc()).toBe('original.png');
-      fireEvent(window, new Event(event));
-      expect(currentImageSrc()).toBe('test.jpg');
-      expect(useEditorStore.getState().history).toBe(history);
-      view.unmount();
-    },
-  );
+  describe.each(['element', 'slot'] as const)('%s original-image comparison', (kind) => {
+    it.each(['mouseup', 'pointerup', 'pointercancel', 'blur', 'unmount'] as const)(
+      'clears the repeated hold on %s without writing any editor state',
+      (endHold) => {
+        const targetId = kind === 'element' ? 'el-1' : 'slot-1';
+        if (kind === 'element') {
+          selectSingleImage();
+          useEditorStore.getState().updateElement(targetId, { originalImageSrc: 'original.png' });
+        } else {
+          useEditorStore.setState({
+            mode: 'collage',
+            selectedId: targetId,
+            selectedIds: [targetId],
+            slots: [
+              {
+                id: targetId,
+                cellIndex: 0,
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+                imageSrc: 'test.jpg',
+                originalImageSrc: 'original.png',
+              },
+            ],
+          });
+        }
+
+        const currentImageSrc = () => {
+          const { elements, slots } = useEditorStore.getState();
+          if (kind === 'slot') return slots[0]?.imageSrc;
+          const element = elements[0];
+          return element?.type === 'image' ? element.imageSrc : undefined;
+        };
+        const savedState = useEditorStore.getState();
+        const editorListener = vi.fn();
+        const unsubscribe = useEditorStore.subscribe(editorListener);
+        const view = render(
+          <TooltipProvider>
+            <CanvasQuickBar />
+          </TooltipProvider>,
+        );
+
+        pressOriginalPreview();
+        const hold = useCanvasInteraction.getState().originalImagePreview;
+        expect(hold).toMatchObject({ id: targetId, kind, originalSrc: 'original.png' });
+        expect(currentImageSrc()).toBe('test.jpg');
+        expect(useEditorStore.getState()).toBe(savedState);
+        pressOriginalPreview();
+        expect(useCanvasInteraction.getState().originalImagePreview).toBe(hold);
+
+        if (endHold === 'unmount') view.unmount();
+        else fireEvent(window, new Event(endHold));
+        expect(useCanvasInteraction.getState().originalImagePreview).toBeNull();
+        expect(useEditorStore.getState()).toBe(savedState);
+        expect(editorListener).not.toHaveBeenCalled();
+        unsubscribe();
+      },
+    );
+  });
 
   it('renders nothing when no element or slot is selected', () => {
     const { container } = render(

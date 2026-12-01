@@ -9,6 +9,7 @@ import {
   getOriginalForDisplayedElement,
   registerDisplayOwnership,
 } from './display-image';
+import { isOriginalPreviewImage, suspendOriginalPreviewImages } from './original-image-preview';
 
 import type { CaptureOriginalLease } from './display-image';
 
@@ -135,6 +136,10 @@ interface KonvaImageNodeLike {
   };
 }
 
+function getCaptureImageNodes(stage: Konva.Stage): KonvaImageNodeLike[] {
+  return stage.find<Konva.Image>('Image').filter((node) => !isOriginalPreviewImage(node));
+}
+
 export interface UpgradedImageRecord {
   node: KonvaImageNodeLike;
   image: CanvasImageSource;
@@ -190,7 +195,13 @@ function resolveRequiredCaptureImages(
         : root && 'findOne' in root
           ? (root as Konva.Group).findOne<Konva.Image>('Image')
           : undefined;
-    if (!root || !node || node.getClassName() !== 'Image' || node.getStage() !== stage) {
+    if (
+      !root ||
+      !node ||
+      node.getClassName() !== 'Image' ||
+      isOriginalPreviewImage(node) ||
+      node.getStage() !== stage
+    ) {
       throw new Error(`Required capture image "${nodeId}" is missing`);
     }
     if (!node.isVisible()) {
@@ -231,7 +242,7 @@ export async function preloadImagesForFullResolution(
   const preload = async () => {
     const required = resolveRequiredCaptureImages(stage, requireImageNodeIds);
     const requiredNodes = new Map(Array.from(required, ([id, { node }]) => [node, id]));
-    const nodes = stage.find('Image') as unknown as KonvaImageNodeLike[];
+    const nodes = getCaptureImageNodes(stage);
     const jobs: Promise<unknown>[] = [];
     for (const node of nodes) {
       const nodeId = requiredNodes.get(node as Konva.Image);
@@ -295,7 +306,7 @@ export function upgradeImagesToFullResolution(
   const requiredNodes = new Map(Array.from(required, ([id, { node }]) => [node, id]));
   let completed = false;
   try {
-    const nodes = stage.find('Image') as unknown as KonvaImageNodeLike[];
+    const nodes = getCaptureImageNodes(stage);
     for (const node of nodes) {
       const nodeId = requiredNodes.get(node as Konva.Image);
       try {
@@ -453,11 +464,11 @@ export async function swapNodeImagesForCapture(
   const findImage = (nodeId: string) => {
     const found = stage.findOne(`#${nodeId}`) as unknown as
       (KonvaImageNodeLike & { findOne?: (sel: string) => unknown }) | null;
-    return (
+    const node =
       found && typeof found.image !== 'function' && typeof found.findOne === 'function'
-        ? found.findOne('Image')
-        : found
-    ) as KonvaImageNodeLike | null;
+        ? (found.findOne('Image') as KonvaImageNodeLike | null)
+        : found;
+    return node && !isOriginalPreviewImage(node) ? node : null;
   };
   const isRequiredOverride = (nodeId: string) =>
     required.size > 0 &&
@@ -738,6 +749,7 @@ function upgradeCachesForExport(stage: Konva.Stage, targetPixelRatio: number): E
   const cachedNodes: ExportCacheNode[] = [];
   try {
     stage.find((node: Konva.Node) => {
+      if (isOriginalPreviewImage(node)) return false;
       const filteredImage =
         node.getClassName?.() === 'Image' && ((node as Konva.Image).filters()?.length ?? 0) > 0;
       if (node && typeof node.isCached === 'function' && (node.isCached() || filteredImage)) {
@@ -839,7 +851,7 @@ async function waitForCaptureReadiness(
     jobs.push(document.fonts.ready);
   }
   if (readiness?.images) {
-    const nodes = stage.find('Image') as unknown as KonvaImageNodeLike[];
+    const nodes = getCaptureImageNodes(stage);
     for (const node of nodes) {
       const image = node.image();
       if (!(image instanceof HTMLImageElement) || image.complete) continue;
@@ -884,8 +896,11 @@ export async function captureStageBlob(
       let upgradedImages: UpgradedImageRecord[] = [];
       let restoreOverrides: (() => void) | undefined;
       let cachedNodes: ExportCacheNode[] = [];
+      let restorePreviews: (() => void) | undefined;
 
       try {
+        // Suppress comparison layers before readiness, not just during rasterization.
+        restorePreviews = suspendOriginalPreviewImages(stage);
         // Materialize one-shot iterables only after acquiring the Stage lock.
         const requiredIds = options.requireImageNodeIds
           ? Array.from(options.requireImageNodeIds)
@@ -959,6 +974,7 @@ export async function captureStageBlob(
             () => restoreOverrides?.(),
             () => restoreImageNodes(upgradedImages),
             () => restoreScreenCache(cachedNodes),
+            () => restorePreviews?.(),
             () => stage.batchDraw(),
           ]) {
             try {

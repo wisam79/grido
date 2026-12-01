@@ -37,6 +37,15 @@ interface ToolbarProps {
   onSave: () => void;
 }
 
+// Prefetch is best-effort; the dialog host owns load errors when opened.
+function preloadExportDialog() {
+  void import('@/components/editor/dialogs/export-dialog').catch(() => {});
+}
+
+function preloadPrintDialog() {
+  void import('@/components/editor/dialogs/print-dialog').catch(() => {});
+}
+
 /**
  * مجموعة أوامر — أزرار متجاورة على سطح شريط الأدوات الموحد (Fluent 2 CommandBar).
  * بلا صناديق متداخلة حول كل مجموعة: الفواصل الشعرية الرقيقة (Separator) تفصل
@@ -107,9 +116,11 @@ export const Toolbar = React.memo(function Toolbar({ onPrint, onExport, onSave }
               size="icon"
               data-testid="toolbar-tool-launcher"
               aria-label="لوحة الأدوات والأوامر"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openToolLauncher))
-              }
+              onClick={(event) => {
+                // Keep the invoker available to the palette even on browsers that don't focus clicked buttons.
+                event.currentTarget.focus({ preventScroll: true });
+                window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openToolLauncher));
+              }}
               className="coarse-touch-target h-8 w-8 p-0 text-foreground/80 hover:text-foreground hover:bg-accent cursor-pointer"
             >
               <Faders className="w-4 h-4" aria-hidden="true" />
@@ -142,12 +153,8 @@ export const Toolbar = React.memo(function Toolbar({ onPrint, onExport, onSave }
               variant="ghost"
               size="sm"
               onClick={onExport}
-              onMouseEnter={() => {
-                void import('@/components/editor/dialogs/export-dialog');
-              }}
-              onFocus={() => {
-                void import('@/components/editor/dialogs/export-dialog');
-              }}
+              onMouseEnter={preloadExportDialog}
+              onFocus={preloadExportDialog}
               data-testid="toolbar-export"
               aria-label="تصدير صورة"
               className="coarse-touch-target h-8 gap-1.5 px-2.5 text-control font-semibold bg-card hover:bg-accent border border-border/80 hover:border-control-border text-foreground/90 hover:text-foreground shadow-2xs cursor-pointer"
@@ -162,12 +169,8 @@ export const Toolbar = React.memo(function Toolbar({ onPrint, onExport, onSave }
             <Button
               variant="default"
               onClick={onPrint}
-              onMouseEnter={() => {
-                void import('@/components/editor/dialogs/print-dialog');
-              }}
-              onFocus={() => {
-                void import('@/components/editor/dialogs/print-dialog');
-              }}
+              onMouseEnter={preloadPrintDialog}
+              onFocus={preloadPrintDialog}
               data-testid="toolbar-print"
               aria-label="طباعة المستند"
               className="coarse-touch-target h-8 px-3.5 gap-1.5 text-control font-semibold bg-primary-action text-primary-foreground hover:bg-primary-action-hover border border-white/10 shadow-2xs cursor-pointer"

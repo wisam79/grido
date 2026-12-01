@@ -27,6 +27,7 @@ export interface HistorySlice {
   markHistorySaved: () => void;
   pushHistory: () => void;
   replaceCurrentHistoryEntry: () => void;
+  registerNudgeHistoryFlush: (flush: () => void) => () => void;
   undo: () => void;
   redo: () => void;
 }
@@ -225,8 +226,22 @@ const cachedEntryBytes = (entry: HistoryEntry): number => {
   return v;
 };
 
+// Flusher registration is store-local and never part of the undo snapshots.
+const nudgeFlushersByStore = new WeakMap<() => HistoryCross, Set<() => void>>();
+const flushNudges = (get: () => HistoryCross) =>
+  nudgeFlushersByStore.get(get)?.forEach((flush) => flush());
+
 export const createHistorySlice: StateCreator<HistoryCross, [], [], HistorySlice> = (set, get) => ({
   ...DEFAULT_HISTORY_STATE,
+
+  registerNudgeHistoryFlush: (flush) => {
+    const flushers = nudgeFlushersByStore.get(get) ?? new Set();
+    flushers.add(flush);
+    nudgeFlushersByStore.set(get, flushers);
+    return () => {
+      flushers.delete(flush);
+    };
+  },
 
   pushHistory: () => {
     const state = get();
@@ -283,6 +298,7 @@ export const createHistorySlice: StateCreator<HistoryCross, [], [], HistorySlice
   },
 
   undo: () => {
+    flushNudges(get);
     const { history, historyIndex, lastSavedEntry } = get();
     if (historyIndex <= 0) return;
     const prev = history[historyIndex - 1];
@@ -298,6 +314,7 @@ export const createHistorySlice: StateCreator<HistoryCross, [], [], HistorySlice
   },
 
   redo: () => {
+    flushNudges(get);
     const { history, historyIndex, lastSavedEntry } = get();
     if (historyIndex >= history.length - 1) return;
     const next = history[historyIndex + 1];

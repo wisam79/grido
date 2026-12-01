@@ -227,6 +227,27 @@ describe('useWorkspacePanels — وضع التركيز (حفظ واستعادة 
     expect(result.current.isInspectorPinned).toBe(true);
   });
 
+  it.each([1024, 1199])('restores a manually opened docked drawer after Zen at %ipx', (width) => {
+    setWindowWidth(width);
+    const { result } = renderHook(() => useWorkspacePanels());
+    expect(result.current.isTemplatesDrawerOpen).toBe(false);
+
+    act(() => result.current.selectStudioTab('shapes'));
+    expect(result.current.isTemplatesDrawerOpen).toBe(true);
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    act(() => result.current.toggleZenMode());
+    expect(result.current.isZenMode).toBe(true);
+    expect(result.current.isTemplatesDrawerOpen).toBe(false);
+
+    act(() => result.current.toggleZenMode());
+    expect(result.current.isZenMode).toBe(false);
+    expect(result.current.isTemplatesDrawerOpen).toBe(true);
+    expect(result.current.isMobileSheetOpen).toBe(false);
+    expect(result.current.activeStudioTab).toBe('shapes');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
+  });
+
   it('preserves explicit Zen across responsive thresholds and restores both panels', async () => {
     setWindowWidth(1600);
     const { result } = renderHook(() => useWorkspacePanels());

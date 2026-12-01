@@ -4,20 +4,29 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { URLImage } from '../src/components/editor/konva/elements/image-node';
+import {
+  resetCanvasInteraction,
+  useCanvasInteraction,
+} from '../src/lib/canvas/canvas-interaction-store';
 import { getDisplayImage } from '../src/lib/canvas/display-image';
 import { captureStageBlob, isStageCaptureActive } from '../src/lib/canvas/konva-export-utils';
 import { MASK_SHAPES, type MaskShape } from '../src/lib/canvas/mask-geometry';
+import { getDocumentSession } from '../src/lib/io/document-session';
 import type { ElementProps } from '../src/components/editor/konva/elements/types';
 import type { ImageElement } from '../src/lib/store/types';
 
 const rendered = vi.hoisted(() => ({
   source: null as HTMLImageElement | null,
+  original: null as HTMLImageElement | null,
+  previewNode: null as Konva.Image | null,
   sticker: null as HTMLCanvasElement | null,
   imageProps: {} as Record<string, unknown>,
   shapeProps: {} as Record<string, unknown>,
   node: null as unknown,
 }));
-vi.mock('@/hooks/use-async-image', () => ({ useAsyncImage: () => [rendered.source] }));
+vi.mock('@/hooks/use-async-image', () => ({
+  useAsyncImage: (src: string) => [src === 'original.png' ? rendered.original : rendered.source],
+}));
 vi.mock('@/hooks/use-display-image', () => ({
   useDisplayImage: (image: HTMLImageElement) => getDisplayImage(image),
 }));
@@ -36,9 +45,14 @@ vi.mock('react-konva', () => ({
     return null;
   },
   Image: (props: Record<string, unknown>) => {
-    rendered.imageProps = props;
     const ref = props.ref as React.RefObject<unknown>;
-    ref.current = rendered.node;
+    if (props.listening === false) {
+      rendered.previewNode?.setAttrs(props as Konva.ImageConfig);
+      ref.current = rendered.previewNode;
+    } else {
+      rendered.imageProps = props;
+      ref.current = rendered.node;
+    }
     return null;
   },
 }));
@@ -50,7 +64,10 @@ beforeEach(() => {
   rendered.imageProps = {};
   rendered.shapeProps = {};
   rendered.sticker = null;
+  rendered.original = null;
+  rendered.previewNode = null;
   rendered.node = null;
+  resetCanvasInteraction();
   rendered.source = new Image();
   Object.defineProperties(rendered.source, {
     naturalWidth: { value: 4096 },
@@ -165,6 +182,64 @@ describe('image shadow caster lifetime and capture source', () => {
     expect(first.height).toBe(512);
     expect(drawCaster()).toBe(first);
     view.unmount();
+  });
+
+  it('uses the original crop and alpha shadow only on screen and captures the edited freeform node', async () => {
+    const container = document.createElement('div');
+    stage = new Konva.Stage({ container, width: 1200, height: 600 });
+    const layer = new Konva.Layer();
+    const node = new Konva.Image({ id: 'photo', image: rendered.source! });
+    const original = new Image(600, 1200);
+    Object.defineProperties(original, {
+      naturalWidth: { value: 600 },
+      naturalHeight: { value: 1200 },
+      complete: { value: true },
+    });
+    const preview = new Konva.Image({ image: original, visible: false });
+    stage.add(layer);
+    layer.add(node, preview);
+    rendered.node = node;
+    rendered.original = original;
+    rendered.previewNode = preview;
+    useCanvasInteraction.setState({
+      originalImagePreview: {
+        id: 'photo',
+        kind: 'element',
+        editedSrc: 'photo.png',
+        originalSrc: 'original.png',
+        session: getDocumentSession(),
+      },
+    });
+    renderImage('circle', { originalImageSrc: 'original.png', cropZoom: 2, cropPanY: 1 });
+    node.setAttrs(rendered.imageProps as Konva.ImageConfig);
+    const edited = node.image();
+    const editedCrop = node.crop();
+    expect(node.opacity()).toBe(0);
+    expect(preview.image()).toBe(original);
+    expect(preview.crop()).toEqual({ x: 150, y: 1050, width: 300, height: 150 });
+    const screenCaster = drawCaster();
+    expect(paints.find(({ canvas }) => canvas === screenCaster)?.args[0]).toBe(original);
+
+    vi.spyOn(stage, 'toCanvas').mockImplementation(() => {
+      expect(node.image()).toBe(edited);
+      expect(node.crop()).toEqual(editedCrop);
+      expect(node.opacity()).toBe(1);
+      expect(preview.isVisible()).toBe(false);
+      const captureCaster = drawCaster();
+      expect(paints.find(({ canvas }) => canvas === captureCaster)?.args[0]).toBe(edited);
+      const canvas = document.createElement('canvas');
+      canvas.toBlob = (finish) => finish(new Blob(['edited freeform']));
+      return canvas;
+    });
+    await expect(
+      captureStageBlob(stage, 1, 'image/png', undefined, undefined, {
+        requireImageNodeIds: ['photo'],
+      }),
+    ).resolves.toBeInstanceOf(Blob);
+    expect(preview.isVisible()).toBe(true);
+    act(() => resetCanvasInteraction());
+    expect(node.opacity()).toBe(1);
+    expect(preview.isVisible()).toBe(false);
   });
 
   it.each(

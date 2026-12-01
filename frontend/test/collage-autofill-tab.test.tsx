@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -238,6 +238,37 @@ describe('CollageAutofillTab — قائمة المصدر', () => {
       expect(store().autofillImages).toEqual(['X', 'X', 'Y', 'Y', 'Z']);
     });
   });
+
+  it.each(['history rollover', 'document replacement'] as const)(
+    'guards picker completion by document session: %s',
+    async (change) => {
+      setupGrid();
+      let resolve!: (picked: string[]) => void;
+      openImageFileDialogMock.mockReturnValue(
+        new Promise<string[]>((done) => {
+          resolve = done;
+        }),
+      );
+      renderTab();
+      fireEvent.click(screen.getByText('اختيار صور'));
+      act(() => {
+        if (change === 'history rollover') {
+          const originalHead = store().history[0];
+          for (let i = 0; i < 31; i++) {
+            useEditorStore.setState({ backgroundColor: `#${i.toString(16).padStart(6, '0')}` });
+            store().pushHistory();
+          }
+          expect(store().history[0]).not.toBe(originalHead);
+        } else {
+          setupGrid();
+        }
+      });
+      await act(async () => {
+        resolve(['picked.png']);
+      });
+      expect(store().autofillImages).toEqual(change === 'history rollover' ? ['picked.png'] : []);
+    },
+  );
 
   it('يقيّد القائمة بالسقف ويحوّل الفائض إلى قائمة معلقة قابلة للاستيعاب', () => {
     setupGrid();

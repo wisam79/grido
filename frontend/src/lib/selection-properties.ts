@@ -215,13 +215,19 @@ export function canArrangeSelection(
   );
 }
 
-/** A row action operates on the entire group, never just the clicked member. */
-export function getElementLayerIds(elements: readonly CanvasElement[], id: string): string[] {
-  const element = elements.find((item) => item.id === id);
-  if (!element) return [];
-  return elements
-    .filter((item) => (element.groupId ? item.groupId === element.groupId : item.id === id))
-    .map((item) => item.id);
+/** A row represents its whole group for reordering, so one locked member disables every member. */
+export function getReorderableLayerIds(elements: readonly CanvasElement[]): Set<string> {
+  const lockedGroups = new Set<string>();
+  for (const element of elements) {
+    if (element.locked && element.groupId) lockedGroups.add(element.groupId);
+  }
+  const ids = new Set<string>();
+  for (const element of elements) {
+    if (!element.locked && (!element.groupId || !lockedGroups.has(element.groupId))) {
+      ids.add(element.id);
+    }
+  }
+  return ids;
 }
 
 /** Swap/reinsert whole layer units using only their existing z slots. Locks are barriers. */

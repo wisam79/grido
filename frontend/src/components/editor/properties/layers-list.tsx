@@ -55,11 +55,7 @@ import {
 import { isSvgImageSource } from '@/lib/canvas/svg-logo';
 import { getThumbnailSrc } from '@/lib/canvas/thumbnail-src';
 import { useEditorStore } from '@/lib/editor-store';
-import {
-  buildElementLayerMovePatches,
-  canArrangeSelection,
-  getElementLayerIds,
-} from '@/lib/selection-properties';
+import { buildElementLayerMovePatches, getReorderableLayerIds } from '@/lib/selection-properties';
 import { cn } from '@/lib/utils';
 
 import type { CanvasElement } from '@/lib/editor-store';
@@ -634,6 +630,7 @@ export function LayersList({
   const sorted = useMemo(() => [...elements].sort((a, b) => b.zIndex - a.zIndex), [elements]);
   const sortedIndexById = useMemo(() => new Map(sorted.map((s, idx) => [s.id, idx])), [sorted]);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const reorderableLayerIds = useMemo(() => getReorderableLayerIds(elements), [elements]);
 
   const filtered = useMemo(() => {
     if (!isFiltered) return sorted;
@@ -818,9 +815,7 @@ export function LayersList({
               isSelected={selectedIdSet.has(el.id)}
               isRenaming={renamingId === el.id}
               density={density}
-              reorderDisabled={
-                isFiltered || !canArrangeSelection(elements, getElementLayerIds(elements, el.id))
-              }
+              reorderDisabled={isFiltered || !reorderableLayerIds.has(el.id)}
               toggleVisibility={toggleVisibility}
               toggleLock={toggleLock}
               deleteLayer={deleteLayer}

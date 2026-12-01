@@ -40,11 +40,11 @@ import { hasCustomImageCrop } from '@/lib/export/export-primitives';
 import { getDocumentSession } from '@/lib/io/document-session';
 import { pickLocalImage } from '@/lib/io/file-dialog-utils';
 import { createLogger } from '@/lib/logger';
-import { IMAGE_FILTERS, filterShortName } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import { ColorField, ColorPanel } from '../color-panel';
+import { ImageFilterGrid } from '../element/shared/image-filter-grid';
 import { ButtonProgressBar, ImageFilterSliders } from '../element/shared/image-filter-sliders';
 import { ShadowGlowSection } from '../element/shared/shadow-glow-section';
 
@@ -195,43 +195,14 @@ export function ImageFiltersSection({ element, onUpdate }: ImagePropertiesProps)
         ) : undefined
       }
     >
-      <div className="grid grid-cols-3 gap-1.5">
-        {IMAGE_FILTERS.map((filter) => {
-          const isActive = (element.filter || 'none') === filter.id;
-          return (
-            <button
-              key={filter.id}
-              type="button"
-              onClick={() => {
-                onUpdate(element.id, { filter: filter.id });
-                useEditorStore.getState().pushHistory();
-              }}
-              aria-pressed={isActive}
-              aria-label={filter.name}
-              title={filter.name}
-              className={cn(
-                'flex flex-col items-center gap-1 p-1 rounded-md border transition-colors duration-150 cursor-pointer',
-                'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
-                isActive
-                  ? 'border-primary bg-primary/10 text-primary font-semibold'
-                  : 'border-border/60 bg-card/60 hover:bg-accent/60 text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <span className="w-full aspect-4/3 rounded-sm overflow-hidden shrink-0 border border-foreground/10 bg-muted relative">
-                <img
-                  src={element.imageSrc}
-                  alt=""
-                  className="w-full h-full object-cover"
-                  style={{ filter: filter.css }}
-                />
-              </span>
-              <span className="text-mini w-full text-center leading-tight truncate px-0.5">
-                {filterShortName(filter.name)}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <ImageFilterGrid
+        imageSrc={element.imageSrc}
+        activeFilter={element.filter}
+        onSelect={(filter) => {
+          onUpdate(element.id, { filter });
+          useEditorStore.getState().pushHistory();
+        }}
+      />
     </FluentSection>
   );
 }

@@ -4,8 +4,13 @@ import { toast } from 'sonner';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { ProjectsDialog } from '../src/components/editor/dialogs/projects-dialog';
+import { persistDetachedDraft } from '../src/hooks/use-autosave';
 import { useEditorStore } from '../src/lib/editor-store';
-import { ExportBackupToPath } from '../wailsjs/go/handlers/BackupHandler';
+import {
+  ExportBackupToPath,
+  ImportBackupFromPath,
+  PickBackupFile,
+} from '../wailsjs/go/handlers/BackupHandler';
 import { SaveProject, GetAllProjects } from '../wailsjs/go/handlers/ProjectHandler';
 
 function deferred<T>() {
@@ -19,10 +24,11 @@ function deferred<T>() {
 }
 
 vi.mock('../wailsjs/go/handlers/BackupHandler', () => ({
-  // 🌊 عقد التصدير الجديد: يفتح الحوار الأصلي في Go ويبثّ الأرشيف مباشرة إلى
-  // المسار المختار — السلسلة الفارغة = ألغى المستخدم، والفشل يرفع استثناء.
-  ExportBackupToPath: vi.fn(() => Promise.resolve('C:/mock/backup.json')),
-  ImportBackup: vi.fn(() => Promise.resolve('success')),
+  ExportBackupToPath: vi.fn(() => Promise.resolve('C:/mock/backup.grido-backup')),
+  PickBackupFile: vi.fn(() => Promise.resolve('C:/mock/backup.grido-backup')),
+  ImportBackupFromPath: vi.fn(() =>
+    Promise.resolve({ changed: true, currentProjectAffected: false }),
+  ),
   ResetLibrary: vi.fn(() => Promise.resolve('success')),
 }));
 
@@ -32,19 +38,24 @@ vi.mock('../wailsjs/go/handlers/ProjectHandler', () => ({
   DeleteProject: vi.fn(() => Promise.resolve('success')),
 }));
 
+vi.mock('../src/hooks/use-autosave', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/hooks/use-autosave')>()),
+  persistDetachedDraft: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
-/** يفتح تبويب النسخ الاحتياطي وينقر «تصدير JSON». */
+/** يفتح تبويب النسخ الاحتياطي وينقر «تصدير النسخة». */
 async function exportBackup() {
   render(<ProjectsDialog open onOpenChange={vi.fn()} defaultTab="list" />);
 
   await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
   fireEvent.click(screen.getByRole('tab', { name: 'النسخ' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'تصدير JSON' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'تصدير النسخة' }));
 
-  await waitFor(() => expect(ExportBackupToPath).toHaveBeenCalled());
+  await waitFor(() => expect(ExportBackupToPath).toHaveBeenCalledWith('grido_backup.grido-backup'));
 }
 
 describe('ProjectsDialog save history ownership', () => {
@@ -140,7 +151,7 @@ describe('ProjectsDialog backup export result handling', () => {
   });
 
   it('shows a success toast when the backend export completes', async () => {
-    vi.mocked(ExportBackupToPath).mockResolvedValueOnce('C:/mock/backup.json');
+    vi.mocked(ExportBackupToPath).mockResolvedValueOnce('C:/mock/backup.grido-backup');
 
     await exportBackup();
 
@@ -183,36 +194,23 @@ describe('ProjectsDialog list states and fetch ownership', () => {
   const projectList = (name = 'مشروع') =>
     [{ id: 'p1', name }] as unknown as Awaited<ReturnType<typeof GetAllProjects>>;
 
-  it('does not reopen import confirmation after a native file read completes in a newer session', async () => {
-    const readers: FileReader[] = [];
-    const read = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (
-      this: FileReader,
-    ) {
-      readers.push(this);
-    });
+  it('does not reopen import confirmation after a native picker completes in a newer session', async () => {
+    const pick = deferred<string>();
+    vi.mocked(PickBackupFile).mockReturnValueOnce(pick.promise);
     const frame = (open: boolean) => (
       <ProjectsDialog open={open} onOpenChange={vi.fn()} defaultTab="list" />
     );
     const view = render(frame(true));
-    try {
-      await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
-      fireEvent.click(screen.getByRole('tab', { name: 'النسخ' }));
-      fireEvent.change(document.querySelector('input[type="file"]')!, {
-        target: { files: [new File(['[]'], 'old.json')] },
-      });
-      const oldOnload = readers[0].onload!;
-      view.rerender(frame(false));
-      view.rerender(frame(true));
-      await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
-      act(() =>
-        oldOnload.call(readers[0], {
-          target: { result: '[]' },
-        } as unknown as ProgressEvent<FileReader>),
-      );
-      expect(screen.queryByText('استيراد المشاريع')).not.toBeInTheDocument();
-    } finally {
-      read.mockRestore();
-    }
+    await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
+    fireEvent.click(screen.getByRole('tab', { name: 'النسخ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'اختيار ملف' }));
+    expect(PickBackupFile).toHaveBeenCalledOnce();
+    view.rerender(frame(false));
+    view.rerender(frame(true));
+    await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
+    await act(async () => pick.resolve('C:/mock/old.json'));
+    expect(screen.queryByText('استيراد المشاريع')).not.toBeInTheDocument();
+    expect(ImportBackupFromPath).not.toHaveBeenCalled();
   });
 
   it('keeps pin interaction functional when local storage refuses writes', async () => {
@@ -317,5 +315,112 @@ describe('ProjectsDialog list states and fetch ownership', () => {
     expect(vi.mocked(SaveProject).mock.calls[0][0]?.name).toBe('محفوظ');
     await act(async () => save.resolve('success'));
     expect(useEditorStore.getState().isDirty).toBe(false);
+  });
+});
+
+describe('ProjectsDialog native backup restore', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useEditorStore.getState().reset();
+  });
+
+  function selectBackupTab() {
+    fireEvent.click(screen.getByRole('tab', { name: 'النسخ' }));
+  }
+
+  async function confirmImport(overwrite = false) {
+    selectBackupTab();
+    fireEvent.click(screen.getByRole('button', { name: 'اختيار ملف' }));
+    const confirm = await screen.findByRole('button', { name: /^استيراد$/ });
+    if (overwrite) fireEvent.click(screen.getByRole('radio', { name: /استبدال بالكامل/ }));
+    fireEvent.click(confirm);
+  }
+
+  it('passes only the chosen path, mode, and ID and detaches a committed affected canvas without clearing history', async () => {
+    useEditorStore.getState().setBackgroundColor('#112233');
+    useEditorStore.getState().pushHistory();
+    useEditorStore.getState().markProjectSaved('p1', 'مشروع');
+    const before = useEditorStore.getState();
+    vi.mocked(ImportBackupFromPath).mockResolvedValueOnce({
+      changed: true,
+      currentProjectAffected: true,
+    });
+    render(<ProjectsDialog open onOpenChange={vi.fn()} />);
+    await confirmImport(true);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('تم استيراد المشاريع'));
+    expect(ImportBackupFromPath).toHaveBeenCalledExactlyOnceWith(
+      'C:/mock/backup.grido-backup',
+      'overwrite',
+      'p1',
+    );
+    const after = useEditorStore.getState();
+    expect(after.projectId).toBeNull();
+    expect(after.projectName).toBeNull();
+    expect(after.lastSavedEntry).toBeNull();
+    expect(after.isDirty).toBe(true);
+    expect(after.backgroundColor).toBe(before.backgroundColor);
+    expect(after.history).toBe(before.history);
+    expect(after.historyIndex).toBe(before.historyIndex);
+    expect(persistDetachedDraft).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the canvas attached if merge did not affect its ID', async () => {
+    useEditorStore.getState().markProjectSaved('p1', 'مشروع');
+    const before = useEditorStore.getState();
+    render(<ProjectsDialog open onOpenChange={vi.fn()} />);
+    await confirmImport();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('تم استيراد المشاريع'));
+    expect(useEditorStore.getState()).toBe(before);
+    expect(persistDetachedDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps restore and save mutually exclusive across tab and dialog changes', async () => {
+    const save = deferred<Awaited<ReturnType<typeof SaveProject>>>();
+    vi.mocked(SaveProject).mockReturnValueOnce(save.promise);
+    const frame = (open: boolean) => <ProjectsDialog open={open} onOpenChange={vi.fn()} />;
+    const view = render(frame(true));
+    const name = screen.getByRole('textbox', { name: 'اسم المشروع' });
+    fireEvent.change(name, { target: { value: 'محفوظ' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    selectBackupTab();
+    expect(screen.getByRole('button', { name: 'اختيار ملف' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'اختيار ملف' }));
+    expect(PickBackupFile).not.toHaveBeenCalled();
+    view.rerender(frame(false));
+    view.rerender(frame(true));
+    selectBackupTab();
+    expect(screen.getByRole('button', { name: 'اختيار ملف' })).toBeDisabled();
+    await act(async () => save.resolve('success'));
+    expect(screen.getByRole('tab', { name: 'النسخ', selected: true })).toBeInTheDocument();
+
+    const restore = deferred<Awaited<ReturnType<typeof ImportBackupFromPath>>>();
+    vi.mocked(ImportBackupFromPath).mockReturnValueOnce(restore.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'اختيار ملف' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^استيراد$/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'حفظ' }));
+    const freshName = screen.getByRole('textbox', { name: 'اسم المشروع' });
+    expect(freshName).toBeDisabled();
+    fireEvent.keyDown(freshName, { key: 'Enter' });
+    expect(SaveProject).toHaveBeenCalledTimes(1);
+    view.rerender(frame(false));
+    view.rerender(<ProjectsDialog open defaultTab="list" onOpenChange={vi.fn()} />);
+    await screen.findByRole('button', { name: 'فتح المشروع مشروع' });
+    vi.mocked(GetAllProjects).mockResolvedValueOnce([]);
+    await act(async () => restore.resolve({ changed: true, currentProjectAffected: true }));
+    expect(useEditorStore.getState().projectId).toBeNull();
+    expect(await screen.findByText('لا توجد مشاريع محفوظة')).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalledWith('تم استيراد المشاريع');
+  });
+
+  it('does not change tabs if the user leaves the save tab during a pending save', async () => {
+    const save = deferred<Awaited<ReturnType<typeof SaveProject>>>();
+    vi.mocked(SaveProject).mockReturnValueOnce(save.promise);
+    render(<ProjectsDialog open onOpenChange={vi.fn()} />);
+    const name = screen.getByRole('textbox', { name: 'اسم المشروع' });
+    fireEvent.change(name, { target: { value: 'محفوظ' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    selectBackupTab();
+    await act(async () => save.resolve('success'));
+    expect(screen.getByRole('tab', { name: 'النسخ', selected: true })).toBeInTheDocument();
   });
 });

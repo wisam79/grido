@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import React, { useCallback, useId, useMemo } from 'react';
+import React, { useCallback, useId, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Faders } from '@/components/ui/icons';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+import { isModalActive } from '@/hooks/use-keyboard-shortcuts';
 import { useEditorStore } from '@/lib/editor-store';
 import { cn } from '@/lib/utils';
 import {
@@ -534,6 +535,29 @@ export function CompactToolLauncher({
     [sectionIndexById],
   );
   const closeLauncher = useCallback(() => onLauncherOpenChange(false), [onLauncherOpenChange]);
+  const compactTriggerRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const rememberOpener = useCallback(() => {
+    const active = document.activeElement;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body
+        ? active
+        : compactTriggerRef.current;
+  }, []);
+  const restoreOpener = useCallback((event: Event) => {
+    event.preventDefault();
+    const opener = openerRef.current;
+    // A palette command can open another dialog in the same interaction. Also leave
+    // focus alone when dismissing the compact popover by focusing an outside control.
+    if (
+      document.activeElement === document.body &&
+      !isModalActive() &&
+      opener?.isConnected &&
+      !opener.closest('[inert], [hidden], [aria-hidden="true"], :disabled')
+    ) {
+      opener.focus({ preventScroll: true });
+    }
+  }, []);
 
   const runGlobalCommand = useCallback(
     (command: WorkspaceCommand) => {
@@ -583,9 +607,11 @@ export function CompactToolLauncher({
             <TooltipTrigger asChild>
               <PopoverTrigger asChild>
                 <Button
+                  ref={compactTriggerRef}
                   variant="default"
                   size="icon"
                   data-testid="compact-tool-launcher"
+                  onClick={(event) => event.currentTarget.focus({ preventScroll: true })}
                   aria-label="لوحة الأدوات"
                   className={cn(
                     'h-10 w-10 rounded-full bg-primary-action text-primary-foreground shadow-fluent-16 cursor-pointer',
@@ -609,6 +635,8 @@ export function CompactToolLauncher({
           </Tooltip>
 
           <PopoverContent
+            onOpenAutoFocus={rememberOpener}
+            onCloseAutoFocus={restoreOpener}
             side="top"
             align="start"
             sideOffset={10}
@@ -632,6 +660,8 @@ export function CompactToolLauncher({
       {!isCompact && (
         <Dialog open={isLauncherOpen} onOpenChange={onLauncherOpenChange}>
           <DialogContent
+            onOpenAutoFocus={rememberOpener}
+            onCloseAutoFocus={restoreOpener}
             showCloseButton={false}
             closeOnOutsideClick
             className="top-[12vh] translate-y-0 w-[calc(100%-2rem)] max-w-xl p-0 rounded-xl border border-border bg-popover shadow-fluent-16 fluent-specular overflow-hidden"

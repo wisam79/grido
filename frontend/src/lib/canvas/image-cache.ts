@@ -8,10 +8,16 @@
  * دون اختراق حدود الطبقات بين الستور والواجهة.
  */
 
-import { registerDisplayOwnership } from './display-image';
+import { ensureDisplayProxy, registerDisplayOwnership } from './display-image';
 import { buildDisplaySrcFor } from './thumbnail-src';
+import { getDocumentSession } from '../io/document-session';
 
 const imageCache = new Map<string, HTMLImageElement>();
+const pendingLoads = new Map<string, Promise<HTMLImageElement>>();
+const loadQueue: Array<() => void> = [];
+// Limit decoded working sets during a burst of image nodes and preloads.
+const MAX_IN_FLIGHT_LOADS = 4;
+let activeLoads = 0;
 
 const MAX_IMAGE_CACHE = 100;
 // سقف بايتات تقديري بجانب سقف العدد: 100 صورة بدقة كاملة قد تعني ~9.6 غ.ب
@@ -76,65 +82,130 @@ export function getCachedImage(key: string): HTMLImageElement | undefined {
   return imageCache.get(key);
 }
 
-export function hasCachedImage(key: string): boolean {
-  return imageCache.has(key);
+const CORS_MODES = ['', 'anonymous', 'use-credentials'] as const;
+
+function corsMode(crossOrigin?: string): (typeof CORS_MODES)[number] {
+  if (!crossOrigin) return '';
+  // HTML CORS keywords are case insensitive; other nonempty values are anonymous.
+  return crossOrigin.toLowerCase() === 'use-credentials' ? 'use-credentials' : 'anonymous';
+}
+
+function imageCacheKey(src: string, mode: (typeof CORS_MODES)[number]): string {
+  return `${src}__${mode}`;
+}
+
+export function getCachedImageForSource(
+  src: string,
+  crossOrigin?: string,
+): HTMLImageElement | undefined {
+  return getCachedImage(imageCacheKey(src, corsMode(crossOrigin)));
 }
 
 export function invalidateImageCache(src?: string): void {
   if (src) {
-    for (const key of Array.from(imageCache.keys())) {
-      if (key === src || key.startsWith(`${src}__`)) {
-        // حذف الإدخال فقط دون تصفير img.src — الكائن المحذوف قد تكون
-        // عقدة Konva تعرضه حالياً، والتصفير كان سيُفرغه من الكانفس.
-        // إسقاط مرجع الكاش يكفي: جامع القمامة يحرر الذاكرة عند زوال
-        // آخر مرجع حي، وإعادة الطلب لاحقاً تعيد التحميل من الشبكة/القرص.
-        dropKey(key);
-      }
+    dropKey(src);
+    for (const mode of CORS_MODES) {
+      const key = imageCacheKey(src, mode);
+      dropKey(key);
+      pendingLoads.delete(key);
     }
   } else {
     imageCache.clear();
     cacheBytes.clear();
     totalCacheBytes = 0;
+    pendingLoads.clear();
   }
 }
 
-/**
- * تسخين الكاش بصورة (تحميل + decode) قبل تبديل عنصر الكانفس عليها —
- * عند إعادة الرندر يصيب useAsyncImage الكاش فوراً فيظهر التبديل بلا وميض.
- * لا ترفع خطأ أبداً: فشل التسخين يعني ببساطة العودة للمسار العادي (jsdom/الاختبارات).
- */
-export function preloadImageIntoCache(src: string, crossOrigin?: string): Promise<void> {
-  if (!src) return Promise.resolve();
-  const cacheKey = `${src}__${crossOrigin || ''}`;
-  if (imageCache.has(cacheKey)) {
-    touchCacheKey(cacheKey);
-    return Promise.resolve();
-  }
-
-  // ⚡ ملكية الصور: التسخين يستهلك مشتق العرض 2048px من Go بدل تفكيك الأصل
-  // كامل الدقة، بينما يبقى المفتاح رابط الأصل — فيصيب useAsyncImage الكاش
-  // لاحقاً بلا تحميل ثانٍ وبلا عنصر أصل حي في الذاكرة للعرض. الفشل هنا
-  // صامت كالسابق: useAsyncImage يتكفل fallback الأصل عند تحميله الفعلي.
-  const loadSrc = buildDisplaySrcFor(src);
-  const isDisplayDerivative = loadSrc !== src;
-
-  return new Promise<void>((resolve) => {
+function loadAndDecode(src: string, crossOrigin?: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     if (crossOrigin) img.crossOrigin = crossOrigin;
-
-    img.onload = () => {
-      const finish = () => {
-        setWithLRU(cacheKey, img);
-        if (isDisplayDerivative) registerDisplayOwnership(img, src);
-        resolve();
-      };
-      if (typeof img.decode === 'function') {
-        img.decode().then(finish).catch(finish);
-      } else {
-        finish();
-      }
+    const detach = () => {
+      img.onload = null;
+      img.onerror = null;
     };
-    img.onerror = () => resolve();
-    img.src = loadSrc;
+    img.onload = async () => {
+      detach();
+      try {
+        await img.decode?.();
+      } catch {
+        // A loaded element remains usable where explicit decode is unsupported or fails.
+      }
+      resolve(img);
+    };
+    img.onerror = () => {
+      detach();
+      reject(new Error(`Failed to load image: ${src}`));
+    };
+    img.src = src;
   });
+}
+
+function drainLoadQueue(): void {
+  while (activeLoads < MAX_IN_FLIGHT_LOADS && loadQueue.length > 0) {
+    activeLoads++;
+    loadQueue.shift()!();
+  }
+}
+
+/** The display loader and preloader share the same queued job, including original fallback. */
+export function loadImageIntoCache(src: string, crossOrigin?: string): Promise<HTMLImageElement> {
+  const mode = corsMode(crossOrigin);
+  const key = imageCacheKey(src, mode);
+  const cached = getCachedImage(key);
+  if (cached) {
+    touchCacheKey(key);
+    return Promise.resolve(cached);
+  }
+  const pending = pendingLoads.get(key);
+  if (pending) return pending;
+
+  const documentSession = getDocumentSession();
+  const run = async () => {
+    const displaySrc = buildDisplaySrcFor(src);
+    let image: HTMLImageElement;
+    let derivative = displaySrc !== src;
+    try {
+      image = await loadAndDecode(displaySrc, mode);
+    } catch (error) {
+      if (!derivative) throw error;
+      derivative = false;
+      image = await loadAndDecode(src, mode);
+    }
+    if (derivative) registerDisplayOwnership(image, src);
+    // Invalidating the cache must not let an older job replace a newer entry.
+    // The image itself can still be returned to consumers already awaiting it.
+    if (pendingLoads.get(key) === promise) {
+      setWithLRU(key, image);
+      if (getDocumentSession() === documentSession) {
+        void ensureDisplayProxy(image).catch(() => {});
+      }
+    }
+    return image;
+  };
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    loadQueue.push(() => {
+      void run()
+        .finally(() => {
+          if (pendingLoads.get(key) === promise) pendingLoads.delete(key);
+          activeLoads--;
+          drainLoadQueue();
+        })
+        .then(resolve, reject);
+    });
+  });
+  pendingLoads.set(key, promise);
+  drainLoadQueue();
+  return promise;
+}
+
+/** Best-effort preload; callers can continue when neither the derivative nor original loads. */
+export function preloadImageIntoCache(src: string, crossOrigin?: string): Promise<void> {
+  if (!src) return Promise.resolve();
+  return loadImageIntoCache(src, crossOrigin).then(
+    () => undefined,
+    () => undefined,
+  );
 }

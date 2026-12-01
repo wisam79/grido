@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  createCaptureOriginalLease,
+  getDisplayImageOriginalSrc,
+  getOriginalForDisplayedElement,
+} from './display-image';
+import {
   getCachedImage,
   invalidateImageCache,
   preloadImageIntoCache,
@@ -84,7 +89,10 @@ class PreloadMockImage {
   set src(v: string) {
     this._src = v;
     preloadAssigned.push(v);
-    queueMicrotask(() => this.onload?.({ target: this }));
+    queueMicrotask(() => {
+      if (v.includes('/thumb/missing.jpg')) this.onerror?.({ target: this });
+      else this.onload?.({ target: this });
+    });
   }
   get src() {
     return this._src;
@@ -93,15 +101,18 @@ class PreloadMockImage {
 
 describe('preloadImageIntoCache — مشتق العرض 2048px (ملكية الصور E5)', () => {
   const RealImage = globalThis.Image;
+  const RealHTMLImageElement = globalThis.HTMLImageElement;
 
   beforeEach(() => {
     preloadAssigned.length = 0;
     invalidateImageCache();
     globalThis.Image = PreloadMockImage as unknown as typeof Image;
+    globalThis.HTMLImageElement = globalThis.Image;
   });
 
   afterEach(() => {
     globalThis.Image = RealImage;
+    globalThis.HTMLImageElement = RealHTMLImageElement;
     invalidateImageCache();
   });
 
@@ -113,6 +124,18 @@ describe('preloadImageIntoCache — مشتق العرض 2048px (ملكية ال�
     const el = getCachedImage(`${src}__`);
     expect(el).toBeDefined();
     expect(el?.src).toBe('/local-image/thumb/warm.jpg?w=2048');
+    expect(getDisplayImageOriginalSrc(el)).toBe(src);
+  });
+
+  it('falls back to an original without marking it as a derivative', async () => {
+    const src = '/local-image/missing.jpg';
+    await preloadImageIntoCache(src);
+    expect(preloadAssigned).toEqual(['/local-image/thumb/missing.jpg?w=2048', src]);
+    const el = getCachedImage(`${src}__`);
+    expect(el?.src).toBe(src);
+    const lease = createCaptureOriginalLease();
+    expect(await getOriginalForDisplayedElement(el, lease)).toBeNull();
+    lease.release();
   });
 
   it('المصادر غير المحلية تُسخَّن كما هي دون تحويل', async () => {

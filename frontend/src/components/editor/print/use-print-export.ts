@@ -5,6 +5,7 @@ import { SetTaskbarProgress } from '@bindings/grido/app';
 import * as domain from '@bindings/grido/internal/core/domain';
 import {
   ExportPrintSheet,
+  GetDefaultPrinterName,
   PrintDirect,
   PollJobStatus,
   ResolvePrinterPlan,
@@ -67,14 +68,40 @@ const logger = createLogger('use-print-export');
 const SPOOL_POLL_INTERVAL_MS = 1_500;
 const SPOOL_POLL_TIMEOUT_MS = 2 * 60_000;
 const PLAN_TIMEOUT_MS = 30_000;
+const SUBMISSION_NOTICE_MS = 30_000;
 
-function createClientPrintJobId(): string {
+type DirectSubmission = {
+  clientJobId: string;
+  printerName: string;
+  cancelled: boolean;
+  stopWaiting: () => void;
+  spoolJobId?: number;
+};
+
+function cancelExactSpoolJob(printerName: string, jobId: number) {
+  CancelSpoolJob(printerName, jobId).catch((err) => {
+    logger.warn('Failed to cancel spool job:', err);
+  });
+}
+
+function cancelDirectSubmission(submission: DirectSubmission) {
+  if (submission.cancelled) return;
+  submission.cancelled = true;
+  submission.stopWaiting();
+  if (submission.spoolJobId) {
+    cancelExactSpoolJob(submission.printerName, submission.spoolJobId);
+  } else {
+    CancelPrintJob(submission.clientJobId).catch(() => {});
+  }
+}
+
+function createClientPrintJobId(prefix = 'print-'): string {
   const uuid = globalThis.crypto?.randomUUID?.();
-  if (uuid) return `print-${uuid}`;
+  if (uuid) return `${prefix}${uuid}`;
   const bytes = new Uint32Array(4);
   globalThis.crypto?.getRandomValues?.(bytes);
   const entropy = Array.from(bytes, (value) => value.toString(36)).join('-');
-  return `print-${Date.now().toString(36)}-${entropy || 'client'}`;
+  return `${prefix}${Date.now().toString(36)}-${entropy}`;
 }
 
 function isVisiblePrintBackground(color: string | null | undefined): color is string {
@@ -200,7 +227,7 @@ export function usePrintExport({
   const isExportingRef = useRef(false);
   const attemptRef = useRef(0);
   const generationJobIdRef = useRef<string | null>(null);
-  const spoolJobRef = useRef<{ printerName: string; jobId: number; attempt: number } | null>(null);
+  const directSubmissionRef = useRef<DirectSubmission | null>(null);
   const pollingResolversRef = useRef<Set<() => void>>(new Set());
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const mountedRef = useRef(true);
@@ -215,7 +242,8 @@ export function usePrintExport({
       attempts.current += 1;
       isExportingRef.current = false;
       generationJobIdRef.current = null;
-      spoolJobRef.current = null;
+      if (directSubmissionRef.current) cancelDirectSubmission(directSubmissionRef.current);
+      directSubmissionRef.current = null;
       pollingResolvers.forEach((resolve) => resolve());
       pollingResolvers.clear();
       timers.forEach((t) => clearTimeout(t));
@@ -249,9 +277,9 @@ export function usePrintExport({
 
   const cancelExport = useCallback(() => {
     const generationJobId = generationJobIdRef.current;
-    const spoolJob = spoolJobRef.current;
+    const submission = directSubmissionRef.current;
     generationJobIdRef.current = null;
-    spoolJobRef.current = null;
+    directSubmissionRef.current = null;
     attemptRef.current++;
     clearScheduledTimers();
     stopPollingWaiters();
@@ -260,11 +288,7 @@ export function usePrintExport({
     if (generationJobId && typeof CancelPrintJob === 'function') {
       CancelPrintJob(generationJobId).catch(() => {});
     }
-    if (spoolJob && typeof CancelSpoolJob === 'function') {
-      CancelSpoolJob(spoolJob.printerName, spoolJob.jobId).catch((err) => {
-        logger.warn('Failed to cancel spool job:', err);
-      });
-    }
+    if (submission) cancelDirectSubmission(submission);
     SetTaskbarProgress(0, 'none').catch(() => {});
     if (typeof document !== 'undefined' && document.body) {
       document.body.style.pointerEvents = '';
@@ -276,13 +300,15 @@ export function usePrintExport({
       attempt: number;
       printerName: string;
       jobId: number;
+      submission: DirectSubmission;
       onDone: () => void;
     }): Promise<void> => {
-      const { attempt, printerName, jobId, onDone } = input;
+      const { attempt, printerName, jobId, submission, onDone } = input;
       const startedAt = Date.now();
 
       await new Promise<void>((resolve) => {
         let settled = false;
+        let lastWarning: string | undefined;
         const settle = () => {
           if (settled) return;
           settled = true;
@@ -291,19 +317,24 @@ export function usePrintExport({
         };
         pollingResolversRef.current.add(settle);
 
-        const finish = (kind: 'success' | 'failure' | 'timeout', detail?: string) => {
-          if (spoolJobRef.current?.attempt === attempt) spoolJobRef.current = null;
+        const finish = (kind: 'success' | 'failure' | 'unknown' | 'timeout', detail?: string) => {
+          if (directSubmissionRef.current === submission) directSubmissionRef.current = null;
           if (attempt !== attemptRef.current || !mountedRef.current) {
             settle();
             return;
           }
           SetTaskbarProgress(0, 'none').catch(() => {});
           if (kind === 'success') {
-            toast.success(`اكتملت طباعة المهمة #${jobId} بنجاح`);
+            toast.success(`أبلغ طابور الطباعة بانتهاء المهمة #${jobId}`);
             setExporting(false);
             onDone();
           } else if (kind === 'failure') {
             toast.error(`تعذرت مهمة الطباعة #${jobId}: ${detail || 'خطأ غير معروف'}`);
+            setExporting(false);
+          } else if (kind === 'unknown') {
+            toast.warning(
+              `تعذر تأكيد اكتمال المهمة #${jobId} — تحقّق من طابور الطباعة قبل إعادة المحاولة.`,
+            );
             setExporting(false);
           } else {
             toast.warning(
@@ -328,40 +359,48 @@ export function usePrintExport({
           if (
             attempt !== attemptRef.current ||
             !mountedRef.current ||
-            spoolJobRef.current?.attempt !== attempt
+            directSubmissionRef.current !== submission
           ) {
             settle();
             return;
           }
-          if (Date.now() - startedAt >= SPOOL_POLL_TIMEOUT_MS) {
+          const remaining = SPOOL_POLL_TIMEOUT_MS - (Date.now() - startedAt);
+          if (remaining <= 0) {
             finish('timeout');
             return;
           }
 
           try {
-            const result = await PollJobStatus(printerName, jobId);
+            const result = await withTimeout(
+              PollJobStatus(printerName, jobId),
+              remaining,
+              'PollJobStatus',
+            );
             if (
               attempt !== attemptRef.current ||
               !mountedRef.current ||
-              spoolJobRef.current?.attempt !== attempt
+              directSubmissionRef.current !== submission
             ) {
               settle();
               return;
             }
-            if (!result.success) {
-              // بعد نجاح PrintDirect وحصولنا على jobId حقيقي، يحذف Windows Spooler
-              // المهمة المكتملة فور إرسالها للطابعة، فيُرجع PollJobStatus الكود JOB_NOT_FOUND.
-              if (result.code === 'JOB_NOT_FOUND') {
-                finish('success');
-                return;
-              }
-              finish('failure', spoolFailureDetail(result));
+            if (result.code === 'JOB_NOT_FOUND') {
+              // A vanished job may have finished, been deleted, or failed. Don't guess.
+              finish('unknown');
               return;
             }
             if (result.terminal) {
-              finish('success');
+              if (!result.success) finish('failure', spoolFailureDetail(result));
+              else if (result.code === 'COMPLETED') finish('success');
+              else finish('unknown');
               return;
             }
+            // Paper-out, offline, and similar driver states may recover in this queue.
+            const warning = result.success ? undefined : spoolFailureDetail(result);
+            if (warning && warning !== lastWarning) {
+              toast.warning(`مهمة الطباعة #${jobId} بانتظار المعالجة: ${warning}`);
+            }
+            lastWarning = warning;
           } catch (err) {
             logger.debug('PollJobStatus error while monitoring:', err);
           }
@@ -498,7 +537,6 @@ export function usePrintExport({
       const attempt = ++attemptRef.current;
       clearScheduledTimers();
       stopPollingWaiters();
-      spoolJobRef.current = null;
       const generationJobId = createClientPrintJobId();
       generationJobIdRef.current = generationJobId;
       // وميض 100% (نجاح/خطأ) يجري عبر later المؤقت — الـ finally كان يمسحه فوراً
@@ -766,8 +804,16 @@ export function usePrintExport({
         ) {
           SetTaskbarProgress(75, 'indeterminate').catch(() => {});
           try {
+            // Pin the default once; a later default change must not retarget the queue.
+            const printerName =
+              options?.printerName?.trim() ||
+              (
+                await withTimeout(GetDefaultPrinterName(), PLAN_TIMEOUT_MS, 'GetDefaultPrinterName')
+              ).trim();
+            if (attempt !== attemptRef.current) return;
+            if (!printerName) throw new Error('لم يتم تحديد طابعة ولا توجد طابعة افتراضية');
             const requestedPlan = domain.PrinterPlanRequest.createFrom({
-              printerName: options?.printerName || '',
+              printerName,
               formName: options?.formName,
               paperId: options?.paperId,
               paperWidthMM: paperWidth,
@@ -803,43 +849,72 @@ export function usePrintExport({
 
             const appliedPaperWidth = plan.paperWidthMM || paperWidth;
             const appliedPaperHeight = plan.paperHeightMM || paperHeight;
-            const printRes = await withTimeout(
-              PrintDirect(
-                domain.DirectPrintRequest.createFrom({
-                  printerName: options?.printerName || '',
-                  filePath: result.filePath,
-                  paperWidthMM: appliedPaperWidth,
-                  paperHeightMM: appliedPaperHeight,
-                  orientation: printOrientation || 'portrait',
-                  copies: 1,
-                  color: true,
-                  borderless: options?.borderless ?? false,
-                  formName: plan.appliedFormName || options?.formName,
-                  paperId: plan.appliedPaperId || options?.paperId,
-                }),
-              ),
-              30_000,
-              'PrintDirect',
-            );
-            if (attempt !== attemptRef.current) return;
-            if (printRes.success) {
-              const spoolJobId = printRes.jobId || 0;
-              if (spoolJobId > 0 && typeof PollJobStatus === 'function') {
-                const printerName = options?.printerName || '';
-                spoolJobRef.current = { printerName, jobId: spoolJobId, attempt };
-                toast.success(
-                  `تم إرسال الورقة إلى طابعة ${printerName || 'النظام'} (المهمة #${spoolJobId}) — جارٍ انتظار النتيجة النهائية`,
+            const submission: DirectSubmission = {
+              clientJobId: createClientPrintJobId('print-direct-'),
+              printerName,
+              cancelled: false,
+              stopWaiting: () => {},
+            };
+            const cancelled = new Promise<null>((resolve) => {
+              submission.stopWaiting = () => resolve(null);
+            });
+            directSubmissionRef.current = submission;
+            const rawSubmission = PrintDirect(
+              domain.DirectPrintRequest.createFrom({
+                jobId: submission.clientJobId,
+                printerName,
+                filePath: result.filePath,
+                paperWidthMM: appliedPaperWidth,
+                paperHeightMM: appliedPaperHeight,
+                orientation: printOrientation || 'portrait',
+                copies: 1,
+                color: true,
+                borderless: options?.borderless ?? false,
+                formName: plan.appliedFormName || options?.formName,
+                paperId: plan.appliedPaperId || options?.paperId,
+              }),
+            ).then((response) => {
+              if (response.jobId && response.jobId > 0) {
+                submission.spoolJobId = response.jobId;
+                // EndDoc may commit before a cancellation reaches the backend.
+                // Keep this handler on the raw IPC promise even after the UI moves on.
+                if (submission.cancelled) cancelExactSpoolJob(printerName, response.jobId);
+              }
+              return response;
+            });
+            const notice = later(() => {
+              toast.warning(
+                'تأخرت الطباعة المباشرة عن المهلة — ما زلنا نراقب الإرسال. تحقّق من طابور الطباعة قبل إعادة المحاولة.',
+              );
+            }, SUBMISSION_NOTICE_MS);
+            let printRes: domain.DirectPrintResult | null;
+            try {
+              printRes = await Promise.race([rawSubmission, cancelled]);
+            } catch (error) {
+              if (attempt === attemptRef.current) {
+                logger.warn('Lost the result of the print submission:', error);
+                toast.warning(
+                  'تعذر تأكيد نتيجة إرسال المهمة — تحقّق من طابور الطباعة قبل إعادة المحاولة.',
                 );
-                await pollSpoolJob({ attempt, printerName, jobId: spoolJobId, onDone });
+              }
+              return;
+            } finally {
+              clearTimeout(notice);
+              timersRef.current.delete(notice);
+            }
+            if (!printRes || attempt !== attemptRef.current) return;
+            if (printRes.success) {
+              const spoolJobId = submission.spoolJobId;
+              if (spoolJobId && typeof PollJobStatus === 'function') {
+                toast.info(
+                  `تم إرسال الورقة إلى طابعة ${printerName} (المهمة #${spoolJobId}) — جارٍ انتظار النتيجة النهائية`,
+                );
+                await pollSpoolJob({ attempt, printerName, jobId: spoolJobId, submission, onDone });
                 return;
               }
-
-              SetTaskbarProgress(100, 'normal').catch(() => {});
-              flashPending = true;
-              later(() => SetTaskbarProgress(0, 'none').catch(() => {}), 2000);
-              toast.success(`تم إرسال الورقة بنجاح إلى طابعة ${options?.printerName || 'النظام'}`);
-              setExporting(false);
-              onDone();
+              toast.warning(
+                'تعذر تأكيد نتيجة الطباعة — تحقّق من طابور الطباعة قبل إعادة المحاولة.',
+              );
               return;
             }
 
@@ -855,15 +930,7 @@ export function usePrintExport({
           } catch (e) {
             if (attempt !== attemptRef.current) return;
             logger.error('Direct print call threw exception:', e);
-            const detail = describeError(e);
-            if (detail.includes('انتهت المهلة')) {
-              toast.warning(
-                'تأخرت الطباعة المباشرة عن المهلة — قد تكون المهمة قيد الإرسال. تحقّق من طابور الطباعة قبل إعادة المحاولة.',
-              );
-              onDone();
-              return;
-            }
-            toast.error(`تعذرت الطباعة: ${detail}`);
+            toast.error(`تعذرت الطباعة: ${describeError(e)}`);
             setExporting(false);
             return;
           }
@@ -882,10 +949,9 @@ export function usePrintExport({
         toast.error('حدث خطأ أثناء توليد ورقة الطباعة: ' + describeError(err));
       } finally {
         if (attempt === attemptRef.current) {
-          if (!flashPending && !spoolJobRef.current) {
-            SetTaskbarProgress(0, 'none').catch(() => {});
-          }
-          if (!spoolJobRef.current) setExporting(false);
+          directSubmissionRef.current = null;
+          if (!flashPending) SetTaskbarProgress(0, 'none').catch(() => {});
+          setExporting(false);
         }
       }
     },

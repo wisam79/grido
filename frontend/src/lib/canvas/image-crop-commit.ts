@@ -131,3 +131,66 @@ export async function commitImageElementCrop(
     return false;
   }
 }
+
+/** Freeze the target when the slot crop dialog opens, not when Save is pressed. */
+export function captureSlotCrop(slotId: string) {
+  const state = useEditorStore.getState();
+  const slot = state.slots.find((item) => item.id === slotId);
+  if (state.mode !== 'collage' || !slot?.imageSrc) return null;
+  const { imageSrc, originalImageSrc } = slot;
+  const session = getDocumentSession();
+  let closed = false;
+  let attempt = 0;
+
+  return {
+    imageSrc,
+    originalImageSrc,
+    cancel: () => {
+      closed = true;
+    },
+    onSave: async (
+      cropped: string,
+      _dims?: { width: number; height: number },
+      isActive?: () => boolean,
+    ): Promise<boolean> => {
+      const currentAttempt = ++attempt;
+      const getCurrentSlot = () => {
+        if (closed || currentAttempt !== attempt || isActive?.() === false) return;
+        if (getDocumentSession() !== session) return;
+        const live = useEditorStore.getState();
+        if (live.mode !== 'collage') return;
+        return live.slots.find((item) => item.id === slotId && item.imageSrc === imageSrc);
+      };
+
+      try {
+        if (!getCurrentSlot()) return false;
+        const path =
+          wailsIsDesktop() && cropped.startsWith('data:image/')
+            ? await SaveImageFromBase64(cropped)
+            : cropped;
+        const liveSlot = getCurrentSlot();
+        if (!liveSlot) return false;
+        if (!path) throw new Error('فشل حفظ القص');
+
+        const live = useEditorStore.getState();
+        closed = true;
+        live.updateSlot(slotId, {
+          imageSrc: path,
+          originalImageSrc: liveSlot.originalImageSrc || imageSrc,
+          dragX: 0,
+          dragY: 0,
+          zoom: 1,
+          cropMode: 'centered',
+        });
+        live.pushHistory();
+        return true;
+      } catch (err) {
+        if (getCurrentSlot()) {
+          logger.error('Failed to save cropped slot image:', err);
+          toast.error(toErrorMessage(err, 'فشل حفظ القص'));
+        }
+        return false;
+      }
+    },
+  };
+}

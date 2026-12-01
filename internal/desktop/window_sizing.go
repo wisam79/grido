@@ -70,55 +70,65 @@ func SanitizeRestoredSize(w, h int) (int, int) {
 	return w, h
 }
 
-// ClampWindowToWorkArea يحصر حدود نافذة مستعادة داخل مساحة عمل واحدة:
-// يختار المساحة المحتوية لنقطة التثبيت (شريط العنوان x+50,y+50) وإلا
-// المساحة الأولى، ثم يقلّص الأبعاد المتجاوزة ويسحب الموضع للداخل.
-// areas فارغة تعني "لا معلومات" فتُرجع الحدود كما هي دون تعديل.
-func ClampWindowToWorkArea(w, h, x, y int, areas []ScreenWorkArea) (int, int, int, int) {
-	if len(areas) == 0 {
-		return w, h, x, y
-	}
-	pick := areas[0]
-	ax, ay := x+50, y+50
-	for _, a := range areas {
-		if a.W <= 0 || a.H <= 0 {
-			continue
-		}
-		if ax >= a.X && ax < a.X+a.W && ay >= a.Y && ay < a.Y+a.H {
-			pick = a
-			break
-		}
-	}
-	if pick.W <= 0 || pick.H <= 0 {
-		return w, h, x, y
-	}
-	if w > pick.W {
-		w = pick.W
-	}
-	if h > pick.H {
-		h = pick.H
-	}
-	if x < pick.X {
-		x = pick.X
-	}
-	if y < pick.Y {
-		y = pick.Y
-	}
-	if x+w > pick.X+pick.W {
-		x = pick.X + pick.W - w
-	}
-	if y+h > pick.Y+pick.H {
-		y = pick.Y + pick.H - h
-	}
-	return w, h, x, y
+// WindowScreen holds only logical coordinates from Wails. Bounds identify the
+// monitor; WorkArea is used to fit the window outside taskbars and docks.
+type WindowScreen struct {
+	Bounds, WorkArea ScreenWorkArea
+	Primary          bool
 }
 
-// WorkAreasAround يعيد مساحات العمل المرشّحة لنقطة تثبيت نافذة (px,py):
-// الشاشة المحتوية إن وُجدت وإلا الشاشة الأساسية (شاشة فُصلت بعد حفظ الوضع)،
-// وإلا قائمة فارغة على المنصات التي لا استعلام شاشات فيها ⇒ لا تعديل.
-func WorkAreasAround(px, py int) []ScreenWorkArea {
-	if area, ok := WorkAreaForPointOrPrimary(px, py); ok {
-		return []ScreenWorkArea{area}
+const (
+	WindowMinWidth  = 840
+	WindowMinHeight = 560
+)
+
+func (r ScreenWorkArea) valid() bool { return r.W > 0 && r.H > 0 }
+
+func (r ScreenWorkArea) contains(x, y int) bool {
+	return r.valid() && x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
+}
+
+// ResolveInitialWindow resolves the full normal rectangle in Wails logical
+// desktop coordinates. The returned screen index is -1 if Wails should center
+// the window itself because it has no valid work areas.
+func ResolveInitialWindow(saved *WindowState, screens []WindowScreen) (WindowState, int) {
+	hasSavedBounds := saved != nil && saved.Width > 0 && saved.Height > 0
+	target, fallback := -1, -1
+	for index, screen := range screens {
+		if !screen.WorkArea.valid() {
+			continue
+		}
+		if fallback == -1 || screen.Primary {
+			fallback = index
+		}
+		if hasSavedBounds && target == -1 &&
+			(screen.Bounds.contains(saved.X, saved.Y) || screen.WorkArea.contains(saved.X, saved.Y)) {
+			target = index
+		}
 	}
-	return nil
+	index := target
+	if index == -1 {
+		index = fallback
+	}
+
+	var area ScreenWorkArea
+	if index >= 0 {
+		area = screens[index].WorkArea
+	}
+	w, h := ResolveDefaultWindowSize(area.W, area.H)
+	if hasSavedBounds && !IsLegacyDefaultWindowSize(saved.Width, saved.Height) {
+		w, h = SanitizeRestoredSize(saved.Width, saved.Height)
+	}
+	state := WindowState{Max: saved != nil && saved.Max}
+	if index >= 0 {
+		w, h = min(max(w, WindowMinWidth), area.W), min(max(h, WindowMinHeight), area.H)
+		if target >= 0 {
+			state.X = min(max(saved.X, area.X), area.X+area.W-w)
+			state.Y = min(max(saved.Y, area.Y), area.Y+area.H-h)
+		} else {
+			state.X, state.Y = area.X+(area.W-w)/2, area.Y+(area.H-h)/2
+		}
+	}
+	state.Width, state.Height = w, h
+	return state, index
 }

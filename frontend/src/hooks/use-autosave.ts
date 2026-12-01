@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { LoadAutoSave, SaveAutoSave, ClearAutoSave } from '@bindings/grido/app';
@@ -25,7 +25,11 @@ const logger = createLogger('useAutoSave');
 export function isPristineWorkspace(): boolean {
   const s = useEditorStore.getState();
   return (
-    s.projectId === null && isEmptyWorkspace(s) && s.historyIndex === 0 && s.history.length <= 1
+    editedDraftSession !== getDocumentSession() &&
+    s.projectId === null &&
+    isEmptyWorkspace(s) &&
+    s.historyIndex === 0 &&
+    s.history.length <= 1
   );
 }
 
@@ -59,6 +63,15 @@ const SERIALIZER_METADATA_KEYS = new Set(['version', 'savedAt', 'embeddedAssets'
 // not a raw IPC promise whose continuation may start another write behind a flush.
 let persistenceTail: Promise<void> = Promise.resolve();
 let lastAccepted: { fingerprint: string; session: number } | null = null;
+// Empty after an edit is a valid revision, unlike a pristine startup workspace.
+let editedDraftSession: number | null = null;
+
+function shouldPersistDraft(doc: Omit<ProjectFileV1, 'savedAt'>, session: number): boolean {
+  return (
+    !isEmptyWorkspace(doc) || editedDraftSession === session || lastAccepted?.session === session
+  );
+}
+
 // Recovery actions may only delete the disk revision they originally offered.
 let draftRevision = 0;
 
@@ -79,7 +92,10 @@ async function writeCurrentDraft(session: number): Promise<void> {
   if (session !== getDocumentSession()) return;
   // Sample only after taking writer ownership: queued payloads may already be stale.
   const doc = buildProjectDocument(useEditorStore.getState());
-  if (isEmptyWorkspace(doc)) return;
+  if (shouldPersistDraft(doc, session)) await writeDraft(doc, session);
+}
+
+async function writeDraft(doc: Omit<ProjectFileV1, 'savedAt'>, session: number): Promise<void> {
   const fingerprint = JSON.stringify(doc);
   if (lastAccepted?.session === session && lastAccepted.fingerprint === fingerprint) return;
 
@@ -132,7 +148,7 @@ export async function flushAutoSaveForQuit(maxPasses = 5): Promise<AutoSaveFlush
 
     const liveSession = getDocumentSession();
     const liveDoc = buildProjectDocument(useEditorStore.getState());
-    if (isEmptyWorkspace(liveDoc)) {
+    if (!shouldPersistDraft(liveDoc, liveSession)) {
       return { ok: true, converged: true };
     }
     const liveFingerprint = JSON.stringify(liveDoc);
@@ -156,7 +172,23 @@ export async function flushAutoSave(): Promise<boolean> {
   }
 }
 
-export function useAutoSave() {
+/** Supersede any draft still linked to a library row that was just replaced or removed. */
+export async function persistDetachedDraft(): Promise<boolean> {
+  const session = getDocumentSession();
+  editedDraftSession = session;
+  const detachedDoc = buildProjectDocument(useEditorStore.getState());
+  try {
+    await queuePersistence(() => writeDraft(detachedDoc, session));
+    return true;
+  } catch (err) {
+    logger.error('Failed to persist the detached draft', err);
+    return false;
+  }
+}
+
+export function useAutoSave(): boolean {
+  const [recoveryReady, setRecoveryReady] = useState(false);
+
   // 1. استرجاع مسودة المشروع التلقائية عند تشغيل التطبيق
   useEffect(() => {
     let disposed = false;
@@ -253,6 +285,8 @@ export function useAutoSave() {
         }
       } catch (err) {
         logger.error('Failed to load autosave', err);
+      } finally {
+        if (!disposed) setRecoveryReady(true);
       }
     };
     void initAutoSave();
@@ -397,6 +431,7 @@ export function useAutoSave() {
       if (!changed) return;
 
       lastDeps = currentDeps;
+      editedDraftSession = session;
       debouncedSave();
     });
 
@@ -409,4 +444,6 @@ export function useAutoSave() {
       void saveDraft(getDocumentSession());
     };
   }, []);
+
+  return recoveryReady;
 }

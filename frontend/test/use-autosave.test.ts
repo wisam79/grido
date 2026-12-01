@@ -6,9 +6,11 @@ import {
   clearAutoSave,
   flushAutoSave,
   flushAutoSaveForQuit,
+  persistDetachedDraft,
   useAutoSave,
 } from '../src/hooks/use-autosave';
 import { useEditorStore } from '../src/lib/editor-store';
+import { advanceDocumentSession } from '../src/lib/io/document-session';
 import { ClearAutoSave, LoadAutoSave, SaveAutoSave } from '../wailsjs/go/main/App';
 
 // Mock sonner toast
@@ -542,6 +544,65 @@ describe('useAutoSave - Auto Save Hook Tests', () => {
     const result = await flushPromise;
     expect(result).toEqual({ ok: true, converged: true });
     expect(savedText(storage.disk)).toBe('تعديل متأخر أثناء الحفظ');
+  });
+
+  it.each(['delete', 'undo'] as const)(
+    'keeps the empty revision after %s and reopening',
+    async (method) => {
+      const storage = memoryStorage();
+      const view = renderHook(() => useAutoSave());
+      await waitFor(() => expect(view.result.current).toBe(true));
+
+      let id = '';
+      act(() => {
+        id = useEditorStore.getState().addTextElement('discarded layer');
+      });
+      expect(await flushAutoSave()).toBe(true);
+      expect(savedText(storage.disk)).toBe('discarded layer');
+
+      act(() => {
+        const state = useEditorStore.getState();
+        if (method === 'delete') state.removeElement(id);
+        else state.undo();
+      });
+      expect(await flushAutoSaveForQuit()).toEqual({ ok: true, converged: true });
+      expect(storage.writes).toHaveLength(2);
+      expect(JSON.parse(storage.disk).elements).toEqual([]);
+
+      view.unmount();
+      useEditorStore.getState().reset();
+      const reopened = renderHook(() => useAutoSave());
+      await waitFor(() => expect(reopened.result.current).toBe(true));
+      expect(useEditorStore.getState().elements).toEqual([]);
+    },
+  );
+
+  it('supersedes a linked empty draft when its library row is detached', async () => {
+    const linkedDraft = { ...JSON.parse(previousDraft), projectId: 'restored-id' };
+    const storage = memoryStorage(JSON.stringify(linkedDraft));
+    const view = renderHook(() => useAutoSave());
+    await waitFor(() => expect(view.result.current).toBe(true));
+    expect(useEditorStore.getState().projectId).toBe('restored-id');
+
+    act(() => {
+      advanceDocumentSession();
+      useEditorStore.setState({ projectId: null, projectName: null });
+    });
+    expect(await persistDetachedDraft()).toBe(true);
+    expect(JSON.parse(storage.disk)).toMatchObject({ projectId: null, elements: [] });
+
+    view.unmount();
+    useEditorStore.getState().reset();
+    const reopened = renderHook(() => useAutoSave());
+    await waitFor(() => expect(reopened.result.current).toBe(true));
+    expect(useEditorStore.getState().projectId).toBeNull();
+  });
+
+  it('preserves an unreadable draft when an untouched app closes', async () => {
+    const { storage } = await offerDraft('corrupt');
+    expect(await flushAutoSaveForQuit()).toEqual({ ok: true, converged: true });
+    expect(storage.disk).toBe('{invalid json');
+    expect(storage.writes).toHaveLength(0);
   });
 
   it('flushAutoSaveForQuit reports failure with error when SaveAutoSave rejects', async () => {

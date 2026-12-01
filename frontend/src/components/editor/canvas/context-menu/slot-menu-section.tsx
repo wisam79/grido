@@ -1,5 +1,3 @@
-import { useShallow } from 'zustand/react/shallow';
-
 import { Spinner } from '@/components/ui/huge-icon';
 import {
   Broom,
@@ -14,9 +12,9 @@ import {
   TableInsertColumn,
   TableInsertRow,
 } from '@/components/ui/icons';
+import { captureSlotCrop } from '@/lib/canvas/image-crop-commit';
 import { useEditorStore } from '@/lib/editor-store';
 import { openImageFileDialog, persistPickedImage } from '@/lib/io/file-dialog-utils';
-import { createLogger } from '@/lib/logger';
 
 import {
   menuItemClassName,
@@ -25,12 +23,9 @@ import {
   menuSectionLabelClassName,
   menuSeparatorClassName,
 } from './menu-item-styles';
-import { SaveImageFromBase64 } from '../../../../../wailsjs/go/main/App';
 
 import type { ContextMenuCropTarget } from '../context-menu';
 import type { CanvasSlot } from '@/lib/store/types';
-
-const logger = createLogger('slot-menu-section');
 
 export interface SlotMenuShared {
   targetId: string;
@@ -60,14 +55,7 @@ export function SlotMenuSection({
   handleEnhance,
   onUpdateSlot: _onUpdateSlot,
 }: SlotMenuShared) {
-  // 🛡️ useShallow يمنع إعادة الرندر عند أي تغير في المتجر — كان selector
-  // الكائني يعيد كائناً جديداً في كل استدعاء فيكسر Memoization القسم بأكمله
-  const { updateSlot, pushHistory } = useEditorStore(
-    useShallow((state) => ({
-      updateSlot: state.updateSlot,
-      pushHistory: state.pushHistory,
-    })),
-  );
+  const updateSlot = useEditorStore((state) => state.updateSlot);
   const slot = useEditorStore((state) => state.slots?.find((s) => s.id === targetId));
 
   return (
@@ -101,35 +89,8 @@ export function SlotMenuSection({
               tabIndex={-1}
               className={menuItemClassName}
               onClick={() => {
-                if (!slot.imageSrc) return;
-                setCropTarget({
-                  imageSrc: slot.imageSrc,
-                  originalImageSrc: slot.originalImageSrc,
-                  onSave: async (croppedB64) => {
-                    try {
-                      let finalPath = croppedB64;
-                      if (croppedB64.startsWith('data:image/')) {
-                        try {
-                          const localPath = await SaveImageFromBase64(croppedB64);
-                          if (localPath) finalPath = localPath;
-                        } catch (e) {
-                          logger.error('Failed to save cropped slot image:', e);
-                        }
-                      }
-
-                      updateSlot(slot.id, {
-                        imageSrc: finalPath,
-                        dragX: 0,
-                        dragY: 0,
-                        zoom: 1,
-                        originalImageSrc: slot.originalImageSrc || slot.imageSrc,
-                      });
-                      pushHistory();
-                    } catch (err) {
-                      logger.error('Failed to save cropped slot image:', err);
-                    }
-                  },
-                });
+                const crop = captureSlotCrop(targetId);
+                if (crop) setCropTarget(crop);
               }}
             >
               <Crop

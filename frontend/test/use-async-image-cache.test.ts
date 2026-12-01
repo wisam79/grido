@@ -1,12 +1,14 @@
-import { renderHook, waitFor } from '@testing-library/react';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import {
   useAsyncImage,
   invalidateImageCache,
   preloadImageIntoCache,
 } from '../src/hooks/use-async-image';
+import * as displayImage from '../src/lib/canvas/display-image';
 import { getCachedImage } from '../src/lib/canvas/image-cache';
+import { advanceDocumentSession } from '../src/lib/io/document-session';
 
 /**
  * انحدار كاش صور الواجهة (M-3 — تحصين useAsyncImage):
@@ -101,8 +103,8 @@ describe('useAsyncImage — كاش LRU', () => {
   it('الإصابة تُحدّث حداثة LRU: الملموس حديثاً ينجو والمهمل يُطرد', async () => {
     const oldSrc = fresh('old');
     const hotSrc = fresh('hot');
-    await loadViaHook(oldSrc);
     await loadViaHook(hotSrc);
+    await loadViaHook(oldSrc);
 
     // لمس hot ليصبح الأحدث استخداماً
     await preloadImageIntoCache(hotSrc);
@@ -165,5 +167,141 @@ describe('useAsyncImage — مشتق العرض 2048px (ملكية الصور E5
     const img = await loadViaHook(src);
     expect(assignedSrcs).toEqual([src]);
     expect(img?.src).toBe(src);
+  });
+});
+
+describe('shared image load queue', () => {
+  const pending: ControlledImage[] = [];
+  let active = 0;
+  let peak = 0;
+
+  class ControlledImage extends MockImage {
+    private url = '';
+    finishDecode?: () => void;
+    override decode() {
+      return new Promise<void>((resolve) => {
+        this.finishDecode = () => {
+          active--;
+          resolve();
+        };
+      });
+    }
+    override set src(url: string) {
+      this.url = url;
+      pending.push(this);
+      peak = Math.max(peak, ++active);
+    }
+    override get src() {
+      return this.url;
+    }
+    load() {
+      this.complete = true;
+      this.onload?.({ target: this });
+    }
+    fail() {
+      active--;
+      this.onerror?.({ target: this });
+    }
+    finish() {
+      this.load();
+      this.finishDecode?.();
+    }
+  }
+
+  beforeEach(() => {
+    pending.length = 0;
+    active = 0;
+    peak = 0;
+    globalThis.Image = ControlledImage as unknown as typeof Image;
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('coalesces hooks and preloads by source/CORS and holds the permit through decode', async () => {
+    const source = fresh('shared');
+    const a = preloadImageIntoCache(source, 'anonymous');
+    const b = preloadImageIntoCache(source, 'use-credentials');
+    const c = preloadImageIntoCache(fresh('other'));
+    const d = preloadImageIntoCache(fresh('other'));
+    const queued = fresh('queued');
+    const preload = preloadImageIntoCache(queued);
+    const first = renderHook(() => useAsyncImage(source, 'anonymous'));
+    const waiting = renderHook(() => useAsyncImage(queued));
+
+    expect(pending.map(({ src, crossOrigin }) => [src, crossOrigin])).toEqual([
+      [source, 'anonymous'],
+      [source, 'use-credentials'],
+      [expect.any(String), null],
+      [expect.any(String), null],
+    ]);
+    expect(peak).toBe(4);
+    const [firstImage, ...otherImages] = pending;
+    await act(async () => firstImage.load());
+    expect(pending).toHaveLength(4);
+    expect(first.result.current[1]).toBe('loading');
+    await act(async () => {
+      firstImage.finishDecode?.();
+      await a;
+    });
+    expect(pending.map((image) => image.src).at(-1)).toBe(queued);
+    expect(first.result.current[0]).toBe(firstImage);
+    await act(async () => {
+      for (const image of [...otherImages, pending[4]]) image.finish();
+      await Promise.all([b, c, d, preload]);
+    });
+    expect(pending).toHaveLength(5);
+    expect(waiting.result.current[0]).toBe(pending[4]);
+    expect(peak).toBe(4);
+  });
+
+  it('keeps a derivative fallback in the same slot and forgets terminal failures', async () => {
+    const source = '/local-image/retry.jpg';
+    const view = renderHook(() => useAsyncImage(source));
+    const preloaded = preloadImageIntoCache(source);
+    const other = [1, 2, 3, 4].map(() => preloadImageIntoCache(fresh('queued')));
+    expect(pending).toHaveLength(4);
+    expect(pending[0].src).toBe('/local-image/thumb/retry.jpg?w=2048');
+    await act(async () => pending[0].fail());
+    expect(pending).toHaveLength(5);
+    expect(pending[4].src).toBe(source);
+    expect(peak).toBe(4);
+    await act(async () => {
+      pending[4].fail();
+      await preloaded;
+    });
+    expect(view.result.current).toEqual([undefined, 'failed']);
+    expect(getCachedImage(`${source}__`)).toBeUndefined();
+    expect(pending).toHaveLength(6);
+    for (const i of [1, 2, 3, 5]) pending[i].finish();
+    await Promise.all(other);
+    const retry = preloadImageIntoCache(source);
+    expect(pending[6].src).toBe('/local-image/thumb/retry.jpg?w=2048');
+    pending[6].finish();
+    await retry;
+    expect(getCachedImage(`${source}__`)).toBe(pending[6]);
+  });
+
+  it('does not warm a display proxy for a load started in a previous document', async () => {
+    const warm = vi.spyOn(displayImage, 'ensureDisplayProxy').mockResolvedValue();
+    const old = preloadImageIntoCache(fresh('old-document'));
+    advanceDocumentSession();
+    const next = preloadImageIntoCache(fresh('current-document'));
+    pending[0].finish();
+    pending[1].finish();
+    await Promise.all([old, next]);
+    expect(warm).toHaveBeenCalledExactlyOnceWith(pending[1]);
+  });
+
+  it('does not repopulate an invalidated entry with the old job', async () => {
+    const source = fresh('invalidated');
+    const old = preloadImageIntoCache(source);
+    invalidateImageCache(source);
+    const next = preloadImageIntoCache(source);
+    expect(pending).toHaveLength(2);
+    pending[1].finish();
+    await next;
+    pending[0].finish();
+    await old;
+    expect(getCachedImage(`${source}__`)).toBe(pending[1]);
+    expect(pending[0].src).toBe(source);
   });
 });

@@ -21,16 +21,6 @@ export function useCanvasContext() {
   );
 }
 
-/** عناصر التحكم بالزوم (شريط العرض + قائمة سطح المكتب). */
-export function useZoomControls() {
-  return useEditorStore(
-    useShallow((s) => ({
-      canvasZoom: s.canvasZoom,
-      setCanvasZoom: s.setCanvasZoom,
-    })),
-  );
-}
-
 /** أعلام عرض الكولاج (خطوط القص) — اشتراك صغير مشترك. */
 export function useCollageViewFlags() {
   return useEditorStore(

@@ -17,8 +17,8 @@ test.describe('Project save/reload — stateful mocked integration, not real fil
     await waitForAppReady(page);
     const ledger = getMockLedger(page)!;
     await expect
-      .poll(() => ledger.rpc.filter((call) => call.name === 'GetStartupFile').at(-1)?.result)
-      .toBe('');
+      .poll(() => ledger.rpc.filter((call) => call.name === 'PeekFileOpenRequest').at(-1)?.result)
+      .toBeNull();
     await expect.poll(() => stageImageSources(page)).toBe('');
     await page.getByTestId('mode-tab-single').click();
     await page.getByTestId('toolbar-insert').click();

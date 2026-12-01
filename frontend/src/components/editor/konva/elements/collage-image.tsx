@@ -9,6 +9,7 @@ import { getCachedImageDimensions, resolveImageDimensions } from '@/lib/canvas/i
 import { useRenderQuality } from '@/lib/canvas/render-quality';
 import {
   clampSlotZoom,
+  computeSlotCrop,
   getSlotLocalSize,
   resolveSlotCropMode,
   type SlotCropMode,
@@ -17,6 +18,7 @@ import { getKonvaFilters } from '@/lib/filters/konva-filters';
 
 import { liftToDragLayer, dropFromDragLayer, findLiftRoot } from '../drag-layer';
 import { MagicAiScanner } from './magic-ai-scanner';
+import { OriginalImagePreview } from './original-image-preview';
 
 import type Konva from 'konva';
 
@@ -158,12 +160,16 @@ export const KonvaCollageImage = React.memo(
       [filter, brightness, contrast, saturation],
     );
 
-    // 🛡️ cornerRadius داخل المفتاح: الخاصية تُطبَّق على العقدة المُخزَّنة
-    // (`node.cache()`)، فبدونها يظل القص الزاوي القديم مرسوماً في البيت ماپ
-    // حتى يُجبر تغيير الحجم أو الزوم إعادة بناء الكاش (H2 من تدقيق 2026-10-08).
-    const filterKey = `${filter}_${brightness}_${contrast}_${saturation}_${cornerRadius}`;
+    // The cached scene depends on corner geometry, not the filter parameter values.
+    const sceneKey = cornerRadius;
     const hasFilters = filterResult.filters.length > 0;
     const hasTransform = flipX || flipY || rotation !== 0;
+    const hold = useCanvasInteraction((s) => {
+      const preview = s.originalImagePreview;
+      return id && preview?.kind === 'slot' && preview.id === id && preview.editedSrc === imageSrc
+        ? preview
+        : null;
+    });
 
     useFilterCache({
       targetId: id,
@@ -171,7 +177,7 @@ export const KonvaCollageImage = React.memo(
       image: (displayImage ?? image) as HTMLImageElement | null,
       hasFilters,
       canvasWidth,
-      filterKey,
+      sceneKey,
       observeCropChanges: true,
     });
 
@@ -236,6 +242,22 @@ export const KonvaCollageImage = React.memo(
     const sy = Math.max(0, Math.min(rangeY, Math.round(defaultSy + dragYClamped)));
     sw = Math.round(sw);
     sh = Math.round(sh);
+
+    const imagePaint = {
+      x: 0,
+      y: 0,
+      width: localSize.width,
+      height: localSize.height,
+      cornerRadius,
+      perfectDrawEnabled: false,
+      filters: filterResult.filters,
+      brightness: filterResult.brightness,
+      contrast: filterResult.contrast,
+      saturation: filterResult.saturation,
+      sepiaRatio: filterResult.sepiaRatio,
+      pixelSize: filterResult.pixelSize,
+      threshold: filterResult.threshold,
+    };
 
     const content = (
       <Group
@@ -356,30 +378,43 @@ export const KonvaCollageImage = React.memo(
               onDragEndRef.current?.();
             }
           }}
-          image={shown as unknown as HTMLImageElement}
+          {...imagePaint}
+          image={shown}
           cropX={sx}
           cropY={sy}
           cropWidth={sw}
           cropHeight={sh}
-          x={0}
-          y={0}
-          width={localSize.width}
-          height={localSize.height}
-          cornerRadius={cornerRadius}
-          perfectDrawEnabled={false}
-          filters={filterResult.filters}
-          brightness={filterResult.brightness}
-          contrast={filterResult.contrast}
-          saturation={filterResult.saturation}
-          sepiaRatio={filterResult.sepiaRatio}
-          pixelSize={filterResult.pixelSize}
-          threshold={filterResult.threshold}
           onClick={(e) => onClickRef.current?.(e)}
           onTap={(e) => onClickRef.current?.(e)}
           onDblClick={(e) => onDblClickRef.current?.(e)}
           onDblTap={(e) => onDblClickRef.current?.(e)}
           ref={imageRef}
         />
+        {hold && (
+          <OriginalImagePreview
+            key={hold.originalSrc}
+            hold={hold}
+            canonicalRef={imageRef}
+            canvasWidth={canvasWidth}
+            sceneKey={sceneKey}
+            imageProps={imagePaint}
+            cropFor={(bitmap, scale) => {
+              const crop = computeSlotCrop(bitmap, width, height, {
+                rotation,
+                zoom,
+                cropMode,
+                dragX: dragX * scale,
+                dragY: dragY * scale,
+              });
+              return {
+                cropX: Math.min(bitmap.width - crop.sw, Math.round(crop.sx)),
+                cropY: Math.min(bitmap.height - crop.sh, Math.round(crop.sy)),
+                cropWidth: Math.round(crop.sw),
+                cropHeight: Math.round(crop.sh),
+              };
+            }}
+          />
+        )}
         {isEnhancing && (
           <MagicAiScanner
             x={0}

@@ -618,10 +618,3 @@ export function ShapeColorProperties({ element, onUpdate }: ShapePropertiesProps
     </ColorPanel>
   );
 }
-
-/** للتوافق السابق */
-export function ShapeProperties({ element, onUpdate, onNavigateTab }: ShapePropertiesProps) {
-  return (
-    <ShapeStyleProperties element={element} onUpdate={onUpdate} onNavigateTab={onNavigateTab} />
-  );
-}

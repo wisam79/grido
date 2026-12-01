@@ -3,6 +3,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -315,9 +317,9 @@ func TestGDIPure_MatchStandardPaperID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := matchStandardPaperID(tt.w, tt.h)
+			got, _ := matchStandardPaper(tt.w, tt.h)
 			if got != tt.wantID {
-				t.Fatalf("matchStandardPaperID(%.1f, %.1f) = %d, want %d", tt.w, tt.h, got, tt.wantID)
+				t.Fatalf("matchStandardPaper(%.1f, %.1f) ID = %d, want %d", tt.w, tt.h, got, tt.wantID)
 			}
 		})
 	}
@@ -490,13 +492,16 @@ func TestGDIPure_EvaluateJobStatus_Bitmasks(t *testing.T) {
 		{"محذوف", jobStatusDeleted, "", "Deleted", "JOB_DELETED", false, true, true},
 		{"نفاد الورق (Paperout)", jobStatusPaperout, "", "Out of Paper", "OUT_OF_PAPER", false, false, true},
 		{"الطابعة مفصولة (Offline)", jobStatusOffline, "", "Printer Offline", "PRINTER_OFFLINE", false, false, true},
+		{"recoverable flags take precedence over generic error", jobStatusError | jobStatusPaperout, "", "Out of Paper", "OUT_OF_PAPER", false, false, true},
+		{"deleted remains terminal even with recoverable flags", jobStatusDeleted | jobStatusError | jobStatusPaperout, "", "Deleted", "JOB_DELETED", false, true, true},
 		{"محظور", jobStatusBlockedDevQ, "", "Blocked", "JOB_BLOCKED", false, false, true},
 		{"تدخل مستخدم", jobStatusUserIntervention, "", "User Intervention Required", "USER_INTERVENTION_REQUIRED", false, false, true},
 		{"إعادة تشغيل", jobStatusRestart, "", "Restarting", "JOB_RESTARTING", true, false, false},
 		{"تصيير محلي", jobStatusRenderingLocally, "", "Rendering", "JOB_RENDERING", true, false, false},
 		{"جاري الطباعة (Printing)", jobStatusPrinting, "", "Printing", "PRINTING", true, false, false},
 		{"اكتملت الطباعة (Printed)", jobStatusPrinted, "", "Printed", "COMPLETED", true, true, false},
-		{"مكتملة (Complete)", jobStatusComplete, "", "Printed", "COMPLETED", true, true, false},
+		{"أُرسلت للطابعة دون تأكيد الطباعة (Complete)", jobStatusComplete, "", "Sent to printer", "JOB_SENT", true, true, false},
+		{"تأكيد الطباعة مع اكتمال الإرسال", jobStatusPrinted | jobStatusComplete, "", "Printed", "COMPLETED", true, true, false},
 		{"محتفظ بها", jobStatusRetained, "", "Retained", "JOB_RETAINED", true, true, false},
 		{"رسالة درايفر مخصصة مع نجاح", jobStatusPrinting, "جاري معالجة الصفحة 1", "جاري معالجة الصفحة 1", "PRINTING", true, false, false},
 		{"رسالة درايفر مخصصة مع خطأ ورق (الحكم للبتات)", jobStatusPaperout, "درج الورق فارغ", "درج الورق فارغ", "OUT_OF_PAPER", false, false, true},
@@ -704,9 +709,9 @@ func TestGDIPure_CalculatePrintDestRect_A4OnLetterPdf_NoTopClipping(t *testing.T
 
 func TestGDIPure_ConfigurePrinterDevMode_StandardPaperIDPrecedence(t *testing.T) {
 	// التحقق من أن أبعاد A4 القياسية ترجع DMPAPER_A4 = 9 حتى مع وجود FormName
-	id := matchStandardPaperID(210, 297)
+	id, _ := matchStandardPaper(210, 297)
 	if id != 9 {
-		t.Fatalf("matchStandardPaperID(210, 297) = %d, want 9 (DMPAPER_A4)", id)
+		t.Fatalf("matchStandardPaper(210, 297) ID = %d, want 9 (DMPAPER_A4)", id)
 	}
 }
 
@@ -719,6 +724,10 @@ func TestGDIPure_MatchStandardPaper(t *testing.T) {
 	}{
 		{"A4 Portrait", 210, 297, 9, "A4"},
 		{"A4 Landscape", 297, 210, 9, "A4"},
+		{"A4 Portrait at tolerance", 211.5, 295.5, 9, "A4"},
+		{"A4 Landscape at tolerance", 298.5, 208.5, 9, "A4"},
+		{"A4 short side just outside tolerance", math.Nextafter(211.5, 212), 297, 0, ""},
+		{"A4 long side just outside tolerance", 210, math.Nextafter(295.5, 295), 0, ""},
 		{"Letter Portrait", 215.9, 279.4, 1, "Letter"},
 		{"A3 Portrait", 297, 420, 8, "A3"},
 		{"A5 Portrait", 148, 210, 11, "A5"},
@@ -729,7 +738,7 @@ func TestGDIPure_MatchStandardPaper(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gotID, gotForm := matchStandardPaper(tt.w, tt.h)
 			if gotID != tt.wantID || gotForm != tt.wantForm {
-				t.Fatalf("matchStandardPaper(%.1f, %.1f) = (%d, %q), want (%d, %q)",
+				t.Fatalf("matchStandardPaper(%g, %g) = (%d, %q), want (%d, %q)",
 					tt.w, tt.h, gotID, gotForm, tt.wantID, tt.wantForm)
 			}
 		})
@@ -737,17 +746,47 @@ func TestGDIPure_MatchStandardPaper(t *testing.T) {
 }
 
 func TestGDIPure_StandardFormNameByID(t *testing.T) {
-	if got := standardFormNameByID(9); got != "A4" {
-		t.Fatalf("standardFormNameByID(9) = %q, want %q", got, "A4")
+	// Fixed expectations independent of the production catalog.
+	tests := []struct {
+		id   uint16
+		name string
+		w, h float64
+	}{
+		{9, "A4", 210, 297},
+		{8, "A3", 297, 420},
+		{11, "A5", 148, 210},
+		{70, "A6", 105, 148},
+		{66, "A2", 420, 594},
+		{1, "Letter", 215.9, 279.4},
+		{5, "Legal", 215.9, 355.6},
+		{3, "Tabloid", 279.4, 431.8},
+		{13, "B5 (JIS)", 182, 257},
+		{12, "B4 (JIS)", 250, 354},
+		{88, "B6 (JIS)", 128, 182},
+		{7, "Executive", 184.15, 266.7},
+		{43, "Japanese Postcard", 100, 148},
+		{6, "Statement", 139.7, 215.9},
+		{16, "10x14", 254, 355.6},
 	}
-	if got := standardFormNameByID(1); got != "Letter" {
-		t.Fatalf("standardFormNameByID(1) = %q, want %q", got, "Letter")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := standardFormNameByID(tt.id); got != tt.name {
+				t.Errorf("standardFormNameByID(%d) = %q, want %q", tt.id, got, tt.name)
+			}
+			want := domain.SupportedPaperInfo{ID: tt.id, Name: tt.name, WidthMM: tt.w, HeightMM: tt.h}
+			if got, ok := standardPaperInfoByID(tt.id); !ok || got != want {
+				t.Errorf("standardPaperInfoByID(%d) = (%+v, %t), want (%+v, true)", tt.id, got, ok, want)
+			}
+		})
 	}
-	if got := standardFormNameByID(8); got != "A3" {
-		t.Fatalf("standardFormNameByID(8) = %q, want %q", got, "A3")
-	}
-	if got := standardFormNameByID(999); got != "" {
-		t.Fatalf("standardFormNameByID(999) = %q, want empty", got)
+
+	for _, id := range []uint16{0, 256, 999} {
+		if got := standardFormNameByID(id); got != "" {
+			t.Errorf("standardFormNameByID(%d) = %q, want empty", id, got)
+		}
+		if got, ok := standardPaperInfoByID(id); ok || got != (domain.SupportedPaperInfo{}) {
+			t.Errorf("standardPaperInfoByID(%d) = (%+v, %t), want zero info and false", id, got, ok)
+		}
 	}
 }
 
@@ -809,9 +848,9 @@ func TestGDIPure_MatchStandardPaperID_AllSupportedSizes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := matchStandardPaperID(tt.w, tt.h)
+			got, _ := matchStandardPaper(tt.w, tt.h)
 			if got != tt.expected {
-				t.Fatalf("matchStandardPaperID(%.1f, %.1f) = %d, want %d", tt.w, tt.h, got, tt.expected)
+				t.Fatalf("matchStandardPaper(%.1f, %.1f) ID = %d, want %d", tt.w, tt.h, got, tt.expected)
 			}
 		})
 	}
@@ -1277,5 +1316,82 @@ func TestGDIPure_PrintImageDirectGDI_UsesCreateDCSeamAndFailsCleanly(t *testing.
 	}
 	if !strings.Contains(err.Error(), "فشل إنشاء سياق الطابعة CreateDCW") {
 		t.Fatalf("unexpected createDC error message: %v", err)
+	}
+}
+
+func TestGDIPure_CalculatePrintDestRect_UnequalDPI(t *testing.T) {
+	metrics := deviceMetrics{
+		PrintableWidth: 3600, PrintableHeight: 1800,
+		PhysicalWidth: 4200, PhysicalHeight: 2400,
+		MarginLeft: 120, MarginTop: 50, DPIX: 600, DPIY: 300,
+	}
+	for _, tt := range []struct {
+		borderless bool
+		want       [4]int32
+	}{
+		{false, [4]int32{0, 0, 3600, 1800}},
+		{true, [4]int32{0, 100, 4200, 2100}},
+	} {
+		x, y, w, h := calculatePrintDestRect(metrics, 2000, 2000, tt.borderless)
+		if got := [4]int32{x, y, w, h}; got != tt.want {
+			t.Errorf("borderless=%v: rectangle = %v, want %v", tt.borderless, got, tt.want)
+		}
+	}
+	metrics.DPIX, metrics.DPIY = 300, 600
+	x, y, w, h := calculatePrintDestRect(metrics, 2000, 2000, false)
+	if got := [4]int32{x, y, w, h}; got != [4]int32{1350, 0, 900, 1800} {
+		t.Errorf("reverse axis DPI: rectangle = %v", got)
+	}
+}
+
+func TestGDIPure_PrintDocumentCancellationAtCommit(t *testing.T) {
+	for _, cancelAt := range []string{"before StartDoc", "StartDoc", "draw", "EndPage", "EndDoc"} {
+		t.Run(cancelAt, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			const wantID = int32(314)
+			var stages []string
+			stage := func(name string) error {
+				stages = append(stages, name)
+				if name == cancelAt {
+					cancel()
+				}
+				return nil
+			}
+			if cancelAt == "before StartDoc" {
+				cancel()
+			}
+			id, err := submitGDIDocument(ctx, gdiDocument{
+				startDoc:  func() (int32, error) { return wantID, stage("StartDoc") },
+				startPage: func() error { return stage("StartPage") },
+				draw:      func() error { return stage("draw") },
+				endPage:   func() error { return stage("EndPage") },
+				endDoc:    func() error { return stage("EndDoc") },
+				abortDoc: func(abortID int32) {
+					if abortID != wantID {
+						t.Errorf("AbortDoc job id %d, want %d", abortID, wantID)
+					}
+					_ = stage("AbortDoc")
+				},
+			})
+			if cancelAt == "EndDoc" {
+				if err != nil || id != wantID || stages[len(stages)-1] != "EndDoc" {
+					t.Fatalf("committed job = %d, %v with %v; want exact spool ID, no abort", id, err, stages)
+				}
+				return
+			}
+			if id != 0 || !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled job = %d, %v", id, err)
+			}
+			if cancelAt == "before StartDoc" {
+				if len(stages) != 0 {
+					t.Fatalf("pre-canceled job reached GDI: %v", stages)
+				}
+				return
+			}
+			if got := stages[len(stages)-2:]; !reflect.DeepEqual(got, []string{cancelAt, "AbortDoc"}) {
+				t.Fatalf("canceled job stages = %v, expected immediate abort after %s", stages, cancelAt)
+			}
+		})
 	}
 }

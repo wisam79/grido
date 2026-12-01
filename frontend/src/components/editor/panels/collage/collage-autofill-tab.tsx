@@ -35,6 +35,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { getThumbnailSrc } from '@/lib/canvas/thumbnail-src';
 import { useEditorStore } from '@/lib/editor-store';
+import { getDocumentSession } from '@/lib/io/document-session';
 import { openImageFileDialog, openDirectoryImageDialog } from '@/lib/io/file-dialog-utils';
 import { createLogger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
@@ -174,15 +175,16 @@ export function CollageAutofillTab() {
   const pickImages = async (fromFolder: boolean) => {
     if (isPicking) return;
     setIsPicking(true);
-    const before = useEditorStore.getState();
+    const session = getDocumentSession();
+    const isCurrent = () => session === getDocumentSession();
     try {
       const picked = fromFolder
         ? await openDirectoryImageDialog()
         : await openImageFileDialog(true);
       if (picked.length === 0) return;
 
+      if (!isCurrent()) return;
       const live = useEditorStore.getState();
-      if (live.projectId !== before.projectId || live.history[0] !== before.history[0]) return;
       const added = Math.min(
         picked.length,
         Math.max(0, AUTOFILL_IMAGE_LIMIT - live.autofillImages.length),
@@ -194,8 +196,10 @@ export function CollageAutofillTab() {
       if (picked.length > added) notes.push(`معلقة ${picked.length - added}`);
       toast.success(notes.join(' · '));
     } catch (error) {
-      logger.error(error);
-      toast.error(toErrorMessage(error, 'فشل اختيار الصور'));
+      if (isCurrent()) {
+        logger.error(error);
+        toast.error(toErrorMessage(error, 'فشل اختيار الصور'));
+      }
     } finally {
       setIsPicking(false);
     }
@@ -235,14 +239,16 @@ export function CollageAutofillTab() {
       return;
     }
 
+    const session = getDocumentSession();
     const assignments = plan.assignments.map(({ slotId, src }) => ({ slotId, src }));
-    await setSlotImagesBatch(assignments, assignments[assignments.length - 1].src);
+    const applied = await setSlotImagesBatch(assignments, assignments[assignments.length - 1].src);
+    if (session !== getDocumentSession() || applied === 0) return;
 
     const notes: string[] = [];
-    if (repeats > 0) notes.push(`تكررت ${repeats}`);
+    if (applied === fillCount && repeats > 0) notes.push(`تكررت ${repeats}`);
     if (skippedCount > 0) notes.push(`بلا صورة ${skippedCount}`);
     toast.success(
-      `تم توزيع ${imageCountLabel(fillCount)}${notes.length > 0 ? ` — ${notes.join(' · ')}` : ''}`,
+      `تم توزيع ${imageCountLabel(applied)}${notes.length > 0 ? ` — ${notes.join(' · ')}` : ''}`,
     );
   };
 

@@ -33,11 +33,6 @@ export function ColorPanel({ children }: ColorPanelProps) {
   return <>{children}</>;
 }
 
-/** @deprecated لم يعد هناك عجلة مضمّنة؛ استخدم ColorField. */
-export function ColorWheelPanel(): null {
-  return null;
-}
-
 export function ColorField({
   color,
   onChange,

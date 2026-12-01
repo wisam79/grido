@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { pxToMm } from '@/lib/canvas/units';
+import { mmToPx, pxToMm } from '@/lib/canvas/units';
 import { computeSheetGrid } from '@/lib/print/print-layout-math';
 
 import type { PrintSettings, EditorMode } from '@/lib/editor-store';
@@ -27,17 +27,25 @@ export function usePrintLayout({
   return useMemo(() => {
     const activeTemplate = mode === 'single' ? template : null;
     const dpi = activeTemplate ? activeTemplate.dpi : printSettings.dpi;
-    const originalImageWidthMM = activeTemplate ? activeTemplate.widthMM : pxToMm(canvasWidth, dpi);
-    const originalImageHeightMM = activeTemplate
-      ? activeTemplate.heightMM
-      : pxToMm(canvasHeight, dpi);
+    const rasterWidthMM = activeTemplate ? activeTemplate.widthMM : pxToMm(canvasWidth, dpi);
+    const rasterHeightMM = activeTemplate ? activeTemplate.heightMM : pxToMm(canvasHeight, dpi);
 
     const isCanvasPaper = printSettings.paperId === 'canvas';
-    const baseW = isCanvasPaper ? originalImageWidthMM : printSettings.paperWidthMM;
-    const baseH = isCanvasPaper ? originalImageHeightMM : printSettings.paperHeightMM;
+    const baseW = isCanvasPaper ? rasterWidthMM : printSettings.paperWidthMM;
+    const baseH = isCanvasPaper ? rasterHeightMM : printSettings.paperHeightMM;
     const isLandscape = printSettings.orientation === 'landscape';
     const paperWidth = isLandscape ? Math.max(baseW, baseH) : Math.min(baseW, baseH);
     const paperHeight = isLandscape ? Math.min(baseW, baseH) : Math.max(baseW, baseH);
+
+    // A raster produced at this sheet's nominal size has integral pixel dimensions.
+    // Recover that size only when both axes match; don't treat real overflow as rounding.
+    const matchesNominalSheet =
+      !activeTemplate &&
+      !isCanvasPaper &&
+      canvasWidth === Math.round(mmToPx(paperWidth, dpi)) &&
+      canvasHeight === Math.round(mmToPx(paperHeight, dpi));
+    const originalImageWidthMM = matchesNominalSheet ? paperWidth : rasterWidthMM;
+    const originalImageHeightMM = matchesNominalSheet ? paperHeight : rasterHeightMM;
 
     // If the image is A4 (or whatever the full paper size is), ignore the print margins
     // because the user is designing a full page layout.
@@ -71,25 +79,18 @@ export function usePrintLayout({
     // المختارة — نطابق للأسفل إجبارياً حفاظاً على النسبة. بدونها تُقصّ الخلايا
     // في المعاينة ويرفض الخادم الطلب بـ invalid item geometry.
     const overflowsAvailable =
-      originalImageWidthMM > availableWidthMM + 0.5 ||
-      originalImageHeightMM > availableHeightMM + 0.5;
+      originalImageWidthMM > availableWidthMM || originalImageHeightMM > availableHeightMM;
 
     let imageWidthMM = originalImageWidthMM;
     let imageHeightMM = originalImageHeightMM;
 
-    if (shouldFit) {
-      const scaleX = availableWidthMM / originalImageWidthMM;
-      const scaleY = availableHeightMM / originalImageHeightMM;
-      const scale = Math.min(scaleX, scaleY);
-      imageWidthMM = originalImageWidthMM * scale;
-      imageHeightMM = originalImageHeightMM * scale;
-    } else if (overflowsAvailable) {
-      // تنزيل فقط (لا تكبير): إذا كان التصميم أصغر من الورقة يبقى بحجمه
-      const scaleX = availableWidthMM / originalImageWidthMM;
-      const scaleY = availableHeightMM / originalImageHeightMM;
-      const scale = Math.min(scaleX, scaleY, 1);
-      imageWidthMM = originalImageWidthMM * scale;
-      imageHeightMM = originalImageHeightMM * scale;
+    if (shouldFit || overflowsAvailable) {
+      const scale = Math.min(
+        availableWidthMM / originalImageWidthMM,
+        availableHeightMM / originalImageHeightMM,
+      );
+      imageWidthMM = Math.min(availableWidthMM, originalImageWidthMM * scale);
+      imageHeightMM = Math.min(availableHeightMM, originalImageHeightMM * scale);
     }
 
     const cellW = imageWidthMM + gapMM;

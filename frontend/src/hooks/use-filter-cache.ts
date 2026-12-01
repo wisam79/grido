@@ -33,7 +33,8 @@ interface UseFilterCacheOptions {
   image: HTMLImageElement | HTMLCanvasElement | null | undefined;
   hasFilters: boolean;
   canvasWidth: number;
-  filterKey?: string | number;
+  /** Baked scene attributes, e.g. corner radius. Pixel filter values do not belong here. */
+  sceneKey?: string | number;
   /** إبطال قصّ الصورة بأحداث العقدة، دون ربط الكاش بإحداثيات كل إطار. */
   observeCropChanges?: boolean;
 }
@@ -59,7 +60,7 @@ export function useFilterCache({
   image,
   hasFilters,
   canvasWidth,
-  filterKey,
+  sceneKey,
   observeCropChanges = false,
 }: UseFilterCacheOptions) {
   const isDraggingFilter = useRenderQuality((s) => {
@@ -73,25 +74,37 @@ export function useFilterCache({
       selectedIds.includes(s.draggingFilterId)
     );
   });
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const forcePendingRef = useRef(false);
   const cropTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cropPendingRef = useRef(false);
-  // #16 — جسر يتيح لمسار الرفض المبكر في recache برمجة نفس مؤقّت التسوية
-  // (settle) الذي تُبرمه بقية المسارات داخل أثر أحداث القصّ أدناه.
-  const scheduleSettleRef = useRef<(() => void) | null>(null);
+  const cropObserverRef = useRef<{ node: CacheableKonvaNode; cleanup: () => void } | null>(null);
   const lastRatioRef = useRef(0);
   const lastDimsRef = useRef({ w: 0, h: 0 });
+  const settingsRef = useRef({ canvasWidth, isDraggingFilter, hasFilters });
+  const previousScene = useRef<{
+    node: CacheableKonvaNode | null;
+    image: UseFilterCacheOptions['image'];
+    sceneKey: UseFilterCacheOptions['sceneKey'];
+  } | null>(null);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (retryTimerRef.current !== null) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+      forcePendingRef.current = false;
+      cropObserverRef.current?.cleanup();
+      cropObserverRef.current = null;
+      previousScene.current = null;
     };
   }, []);
 
   const recache = useCallback(
     function recache(force = false): void {
       const node = nodeRef.current;
-      if (!node || !hasFilters) return;
+      if (!node) return;
+      const { hasFilters, isDraggingFilter, canvasWidth } = settingsRef.current;
       const stage = node.getStage?.();
       const interaction = useCanvasInteraction.getState();
       if (
@@ -100,17 +113,33 @@ export function useFilterCache({
         interaction.isDragging ||
         interaction.isTransforming
       ) {
-        // All image types share the capture/gesture barrier, not just collage
-        // crop observers. Retry after settlement without changing a live cache.
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => recache(force), ZOOM_DEBOUNCE_MS);
+        // Retain forced scene/quality changes if a zoom request also arrives while blocked.
+        forcePendingRef.current ||= force;
+        if (retryTimerRef.current === null) {
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            recache();
+          }, ZOOM_DEBOUNCE_MS);
+        }
         return;
       }
-      if (observeCropChanges && cropPendingRef.current) {
-        // A gesture retry must not postpone the crop deadline set by dragend.
-        if (cropTimerRef.current === null) scheduleSettleRef.current?.();
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      const rebuild = force || forcePendingRef.current;
+      forcePendingRef.current = false;
+      if (!hasFilters) {
+        lastRatioRef.current = 0;
+        lastDimsRef.current = { w: 0, h: 0 };
+        if (node.isCached?.()) {
+          node.clearCache?.();
+          node.getLayer?.()?.batchDraw();
+        }
         return;
       }
+      // The crop observer already owns the deadline for this rebuild.
+      if (cropPendingRef.current) return;
       const stageScaleX = stage && typeof stage.scaleX === 'function' ? stage.scaleX() : 0;
       const stageW = stage && typeof stage.width === 'function' ? stage.width() : 0;
       // 🛡️ في مسرح Konva بملء الحاوية (Option B)، يمثّل stage.scaleX() مقياس الورقة الفعلي
@@ -152,22 +181,13 @@ export function useFilterCache({
       const previous = lastRatioRef.current;
       const dimsChanged = nodeW !== lastDimsRef.current.w || nodeH !== lastDimsRef.current.h;
       const needsUpgrade = ratio > previous * ZOOM_UPGRADE_MARGIN;
-      if (!force && previous > 0 && !needsUpgrade && !dimsChanged && node.isCached?.()) {
+      if (!rebuild && previous > 0 && !needsUpgrade && !dimsChanged && node.isCached?.()) {
         return;
       }
 
       try {
-        // 🔬 H2a — استنتاج مُحقَّق من المصدر (node_modules/konva/lib/Node.js):
-        // `cache()` يعيد تخصيص الأسطح الثلاث داخلياً في كل استدعاء بلا شرط
-        // (`new SceneCanvas` للمشهد + `new SceneCanvas` 0×0 بـ
-        // willReadFrequently للفلتر + `new HitCanvas` للإصابة) ولا يعيد استخدام
-        // الأسطح القديمة، بل يحذف مدخل CANVAS منها **دون استدعاء
-        // Util.releaseCanvas**. لذلك حذف clearCache() قبل cache() في مسار
-        // إعادة الخبز بسبب قيم الفلاتر فقط لا يقلّص التخصيص المزدوج —
-        // التخصيص الجديد يحدث في cache() أصلاً — بل يؤجل تحرير الأسطح القديمة
-        // إلى جامع القمامة فيرفع ذروة VRAM. الإبقاء على clearCache() أولاً هو
-        // الصحيح: يفرغ الأسطح القديمة فوراً قبل تخصيص الجديدة (الذروة =
-        // الأكبر لا مجموعهما).
+        // Konva's cache() allocates fresh scene, filter and hit surfaces. Release
+        // the old ones first to avoid briefly holding both sets in memory.
         node.clearCache?.();
         if (nodeW > 0 && nodeH > 0) {
           node.cache?.({ x: 0, y: 0, width: nodeW, height: nodeH, pixelRatio: ratio });
@@ -181,90 +201,88 @@ export function useFilterCache({
         logger.warn('Failed to cache Konva image', err);
       }
     },
-    [nodeRef, canvasWidth, isDraggingFilter, hasFilters, observeCropChanges],
+    [nodeRef],
   );
 
-  // أحداث Konva تلتقط القص البرمجي والتراجع أيضاً؛ لا نخبز الكاش أثناء الإيماءة.
+  // React-Konva applies attrs via setAttrs. Its filter list and pixel filter
+  // setters invalidate the filtered surface and request a draw; neither needs
+  // to replay the scene or reallocate its cache surfaces.
   useEffect(() => {
+    const previousSettings = settingsRef.current;
+    settingsRef.current = { canvasWidth, isDraggingFilter, hasFilters };
     const node = nodeRef.current;
-    if (!observeCropChanges || !hasFilters || !node?.on) return;
-
-    const settle = () => {
-      cropTimerRef.current = null;
-      if (!cropPendingRef.current) return;
-      const interaction = useCanvasInteraction.getState();
-      if (
-        node.isDragging?.() ||
-        interaction.isDragging ||
-        interaction.isTransforming ||
-        isStageCaptureActive(node.getStage?.())
-      ) {
-        cropTimerRef.current = setTimeout(settle, CROP_DEBOUNCE_MS);
-        return;
+    const observedNode = observeCropChanges && hasFilters && node?.on ? node : null;
+    // A wrapper can remount the Konva node without changing its image or attrs.
+    if ((cropObserverRef.current?.node ?? null) !== observedNode) {
+      cropObserverRef.current?.cleanup();
+      cropObserverRef.current = null;
+      if (observedNode?.on) {
+        const settle = () => {
+          cropTimerRef.current = null;
+          if (!cropPendingRef.current) return;
+          const interaction = useCanvasInteraction.getState();
+          if (
+            observedNode.isDragging?.() ||
+            interaction.isDragging ||
+            interaction.isTransforming ||
+            isStageCaptureActive(observedNode.getStage?.())
+          ) {
+            cropTimerRef.current = setTimeout(settle, CROP_DEBOUNCE_MS);
+            return;
+          }
+          cropPendingRef.current = false;
+          recache(true);
+        };
+        const schedule = () => {
+          if (cropTimerRef.current !== null) clearTimeout(cropTimerRef.current);
+          cropTimerRef.current = setTimeout(settle, CROP_DEBOUNCE_MS);
+        };
+        const invalidate = () => {
+          // Capture swaps crop attrs and manages its own cache transaction.
+          if (isStageCaptureActive(observedNode.getStage?.())) return;
+          cropPendingRef.current = true;
+          if (observedNode.isCached?.()) observedNode.clearCache?.();
+          observedNode.getLayer?.()?.batchDraw();
+          schedule();
+        };
+        observedNode.on(CROP_EVENTS, invalidate);
+        observedNode.on('dragstart.filterCache dragend.filterCache', invalidate);
+        const unsubscribe = useCanvasInteraction.subscribe((state, previous) => {
+          if (
+            cropPendingRef.current &&
+            (state.isDragging !== previous.isDragging ||
+              state.isTransforming !== previous.isTransforming)
+          ) {
+            schedule();
+          }
+        });
+        cropObserverRef.current = {
+          node: observedNode,
+          cleanup: () => {
+            observedNode.off?.('.filterCache');
+            unsubscribe();
+            if (cropTimerRef.current !== null) clearTimeout(cropTimerRef.current);
+            cropTimerRef.current = null;
+            cropPendingRef.current = false;
+          },
+        };
       }
-      cropPendingRef.current = false;
-      recache(true);
-    };
-    const schedule = () => {
-      if (cropTimerRef.current) clearTimeout(cropTimerRef.current);
-      cropTimerRef.current = setTimeout(settle, CROP_DEBOUNCE_MS);
-    };
-    // #16 — إتاحة نفس آلية التسوية لمسار الرفض المبكر في recache
-    scheduleSettleRef.current = schedule;
-    const invalidate = () => {
-      // التصدير يدير ترقية القص والكاش بنفسه ويستعيدهما في finally.
-      if (isStageCaptureActive(node.getStage?.())) return;
-      cropPendingRef.current = true;
-      if (node.isCached?.()) node.clearCache?.();
-      node.getLayer?.()?.batchDraw();
-      schedule();
-    };
-
-    node.on(CROP_EVENTS, invalidate);
-    node.on('dragstart.filterCache dragend.filterCache', invalidate);
-    const unsubscribe = useCanvasInteraction.subscribe((state, previous) => {
-      if (
-        cropPendingRef.current &&
-        (state.isDragging !== previous.isDragging ||
-          state.isTransforming !== previous.isTransforming)
-      ) {
-        schedule();
-      }
-    });
-    if (cropPendingRef.current) schedule();
-
-    return () => {
-      node.off?.('.filterCache');
-      unsubscribe();
-      if (cropTimerRef.current) clearTimeout(cropTimerRef.current);
-      cropTimerRef.current = null;
-      cropPendingRef.current = false;
-      scheduleSettleRef.current = null;
-    };
-  }, [observeCropChanges, hasFilters, image, nodeRef, recache]);
-
-  // إعادة الكاش فوراً عند تغيّر الصورة/الفلاتر/مفتاح الفلتر/سحب شريط الفلتر
-  useEffect(() => {
-    const node = nodeRef.current;
-    if (!node) return;
-
-    if (!hasFilters) {
-      lastRatioRef.current = 0;
-      lastDimsRef.current = { w: 0, h: 0 };
-      if (typeof node.isCached === 'function' && node.isCached()) {
-        try {
-          node.clearCache?.();
-          node.getLayer?.()?.batchDraw();
-        } catch {
-          // Ignore
-        }
-      }
-      return;
     }
 
-    // تغيّر الصورة/الفلتر/السحب يستلزم خبزاً جديداً بغض النظر عن النسبة السابقة
-    recache(true);
-  }, [hasFilters, filterKey, image, recache, nodeRef]);
+    const previous = previousScene.current;
+    previousScene.current = { node, image, sceneKey };
+    if (
+      !previous ||
+      previous.node !== node ||
+      previous.image !== image ||
+      previous.sceneKey !== sceneKey ||
+      previousSettings.hasFilters !== hasFilters ||
+      previousSettings.isDraggingFilter !== isDraggingFilter ||
+      previousSettings.canvasWidth !== canvasWidth
+    ) {
+      recache(true);
+    }
+  });
 
   // إعادة الكاش بعد استقرار التكبير (Debounce) — الاشتراك المباشر في الستور
   // يمنع إعادة تصيير كل العناصر عند كل خطوة تكبير
@@ -280,13 +298,17 @@ export function useFilterCache({
       ) {
         return;
       }
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(recache, ZOOM_DEBOUNCE_MS);
+      if (zoomTimerRef.current !== null) clearTimeout(zoomTimerRef.current);
+      zoomTimerRef.current = setTimeout(() => {
+        zoomTimerRef.current = null;
+        recache();
+      }, ZOOM_DEBOUNCE_MS);
     });
 
     return () => {
       unsubscribe();
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (zoomTimerRef.current !== null) clearTimeout(zoomTimerRef.current);
+      zoomTimerRef.current = null;
     };
   }, [hasFilters, recache]);
 

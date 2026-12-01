@@ -2,8 +2,6 @@ import { useEffect, useRef } from 'react';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { toast } from 'sonner';
 
-import { SaveImageFromBase64 } from '@bindings/grido/app';
-
 import {
   autoFitZoomStore,
   fitWidthZoomStore,
@@ -17,18 +15,14 @@ import {
   clampElementPositionToCanvas,
   resizeElementAroundCenter,
 } from '@/lib/canvas/element-geometry';
-import { resolveImageAspectRatio } from '@/lib/canvas/image-dimensions';
 import { useEditorStore } from '@/lib/editor-store';
 import { pasteFromClipboardOrStore } from '@/lib/io/clipboard-utils';
 import { getDocumentSession } from '@/lib/io/document-session';
-import { createLogger } from '@/lib/logger';
 import { canArrangeSelection } from '@/lib/selection-properties';
 import { WORKSPACE_EVENTS } from '@/lib/workspace-events';
 import { getSectionsForWorkflow } from '@/lib/workspace-tools';
 
 import type { CanvasElement } from '@/lib/editor-store';
-
-const logger = createLogger('use-keyboard-shortcuts');
 
 export function isModalActive(): boolean {
   if (typeof document === 'undefined') return false;
@@ -37,7 +31,7 @@ export function isModalActive(): boolean {
   );
 }
 
-function shouldIgnoreCanvasAction(e: KeyboardEvent): boolean {
+function shouldIgnoreCanvasAction(e: Event): boolean {
   if (isModalActive()) return true;
   if (useCanvasInteraction.getState().croppingElementId) return true;
   const target = e.target as HTMLElement | null;
@@ -601,6 +595,10 @@ export function useKeyboardShortcuts(enabled = true) {
         useEditorStore.getState().pushHistory();
     };
 
+    const unregisterNudgeFlush = useEditorStore
+      .getState()
+      .registerNudgeHistoryFlush(flushNudgeHistory);
+
     // عناصر تحكم تفاعلية: تركيز إبهام السلايدر أو القائمة أو التبويب لا يجب أن يحرّك
     // العناصر بالأسهم أو يمسح التحديد بـ Escape
     const isInteractiveTarget = (t: HTMLElement | null) =>
@@ -795,76 +793,14 @@ export function useKeyboardShortcuts(enabled = true) {
       }
     };
 
-    const handlePaste = async (e: ClipboardEvent) => {
-      if (e.defaultPrevented) return;
-      const session = getDocumentSession();
+    const handlePaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || shouldIgnoreCanvasAction(e)) return;
+      e.preventDefault();
       const generation = readinessGenerationRef.current;
-      const isCurrent = () =>
-        enabledRef.current &&
-        generation === readinessGenerationRef.current &&
-        session === getDocumentSession();
-      const target = e.target as HTMLElement;
-      // 🛡️ M1 من تدقيق 2026-10-08: الحرس كان يفحص الحقول النصية فقط، فلصق
-      // صورة وحوار مفتوح (التركيز على محتوى غير قابل للكتابة) كان يُدرجها في
-      // الكانفس خلف المودال. الحقل النصي يُمرّر اللصق لسلوكه الطبيعي، والمودال
-      // يبتلع اللصق أيضاً (الحقول داخله مُستثناة أصلاً).
-      if (
-        isModalActive() ||
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      )
-        return;
-
-      const items = e.clipboardData?.items;
-      let hasPastedImage = false;
-
-      if (items) {
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i];
-          if (item.type.indexOf('image') !== -1) {
-            const file = item.getAsFile();
-            if (file) {
-              e.preventDefault();
-              hasPastedImage = true;
-              const reader = new FileReader();
-              reader.onload = async (event) => {
-                if (event.target?.result && isCurrent()) {
-                  const b64 = event.target.result as string;
-                  try {
-                    const localPath = await SaveImageFromBase64(b64);
-                    if (!localPath || !isCurrent()) return;
-
-                    const state = useEditorStore.getState();
-                    if (state.mode === 'collage') {
-                      let targetSlotId = state.selectedId;
-                      if (!targetSlotId) {
-                        const emptySlot = state.slots.find((s) => !s.imageSrc);
-                        if (emptySlot) targetSlotId = emptySlot.id;
-                        else if (state.slots.length > 0) targetSlotId = state.slots[0].id;
-                      }
-                      if (targetSlotId) state.setSlotImage(targetSlotId, localPath);
-                    } else {
-                      const aspect = await resolveImageAspectRatio(localPath);
-                      if (!isCurrent()) return;
-                      useEditorStore.getState().addImageElement(localPath, aspect);
-                    }
-                  } catch (err) {
-                    logger.error('Failed to save pasted image:', err);
-                  }
-                }
-              };
-              reader.readAsDataURL(file);
-              break; // معالجة أول صورة فقط
-            }
-          }
-        }
-      }
-
-      if (!hasPastedImage) {
-        e.preventDefault();
-        await pasteFromClipboardOrStore({ canCommit: isCurrent });
-      }
+      void pasteFromClipboardOrStore({
+        clipboardData: e.clipboardData,
+        canCommit: () => enabledRef.current && generation === readinessGenerationRef.current,
+      });
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -876,6 +812,7 @@ export function useKeyboardShortcuts(enabled = true) {
       window.removeEventListener('paste', handlePaste);
       // تفريغ خطوة التراجع المعلقة قبل إلغاء المؤقت وإلا ضاعت إزاحة/تحجيم
       // الأسهم الأخير من سجل التراجع عند فك التركيب (audit-14).
+      unregisterNudgeFlush();
       if (nudgeTimeout) flushNudgeHistory();
     };
   }, [enabled]);

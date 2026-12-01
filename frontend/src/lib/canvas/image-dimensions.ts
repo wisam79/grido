@@ -11,25 +11,32 @@ import { getExifOrientation } from '../io/exif-utils';
 
 const logger = createLogger('image-dimensions');
 
+type ImageDimensions = { width: number; height: number };
+type LocalBatchRequest = ReturnType<typeof GetBatchImageDimensions>;
+
 // كاش في الذاكرة للنسب الباعية لتفادي أي استدعاءات مكررة للصورة نفسها
 const aspectRatioCache = new Map<string, number>();
 // كاش الأبعاد الكاملة بعد EXIF — يُستخدم في فحص الدقة قبل التصدير/الطباعة
-const dimensionsCache = new Map<string, { width: number; height: number }>();
+const dimensionsCache = new Map<string, ImageDimensions>();
 
-function rememberDimensions(src: string, width: number, height: number, isRotated?: boolean): void {
+function rememberDimensions(
+  src: string,
+  width: number,
+  height: number,
+  isRotated?: boolean,
+): ImageDimensions | undefined {
   if (!src || !(width > 0) || !(height > 0)) return;
   const dims = isRotated ? { width: height, height: width } : { width, height };
   dimensionsCache.set(src, dims);
   setCachedImageAspectRatio(src, dims.width / dims.height);
+  return dims;
 }
 
 /**
  * أبعاد المصدر بعد تدوير EXIF — من الكاش المحلي فقط (بلا I/O).
  * غياب النتيجة يعني «لم تُقس بعد» وليس صورة غير صالحة.
  */
-export function getCachedImageDimensions(
-  src: string,
-): { width: number; height: number } | undefined {
+export function getCachedImageDimensions(src: string): ImageDimensions | undefined {
   return src ? dimensionsCache.get(src) : undefined;
 }
 
@@ -94,9 +101,7 @@ export async function resolveImageAspectRatio(src: string): Promise<number> {
  * تفحص كاش الأبعاد أولاً، ثم Go للصور المحلية، ثم createImageBitmap للذاكرة،
  * ثم HTMLImageElement احتياطياً. الفشل يعيد null (يختلف عن النسبة التي تعيد 1).
  */
-export async function resolveImageDimensions(
-  src: string,
-): Promise<{ width: number; height: number } | null> {
+export async function resolveImageDimensions(src: string): Promise<ImageDimensions | null> {
   if (!src) return null;
 
   const cached = dimensionsCache.get(src);
@@ -106,16 +111,8 @@ export async function resolveImageDimensions(
   if (typeof GetImageDimensions === 'function' && src.startsWith('/local-image/')) {
     try {
       const dims = await GetImageDimensions(src);
-      if (dims && dims.width > 0 && dims.height > 0) {
-        rememberDimensions(src, dims.width, dims.height, dims.isRotated);
-        setCachedImageAspectRatio(
-          src,
-          dims.isRotated ? dims.height / dims.width : dims.width / dims.height,
-        );
-        return dims.isRotated
-          ? { width: dims.height, height: dims.width }
-          : { width: dims.width, height: dims.height };
-      }
+      const oriented = dims && rememberDimensions(src, dims.width, dims.height, dims.isRotated);
+      if (oriented) return { ...oriented };
     } catch (e) {
       logger.warn(
         '[resolveImageDimensions] Go backend GetImageDimensions failed, falling back to browser decoder:',
@@ -148,11 +145,8 @@ export async function resolveImageDimensions(
       const blob = await res.blob();
       const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
       try {
-        if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
-          rememberDimensions(src, bitmap.width, bitmap.height);
-          setCachedImageAspectRatio(src, bitmap.width / bitmap.height);
-          return { width: bitmap.width, height: bitmap.height };
-        }
+        const dims = bitmap && rememberDimensions(src, bitmap.width, bitmap.height);
+        if (dims) return { ...dims };
       } finally {
         // إغلاق دائماً (بما فيه مسار القياس الصفري) — كان يتسرب قبل السقوط
         bitmap?.close?.();
@@ -163,7 +157,7 @@ export async function resolveImageDimensions(
   }
 
   // 3. المسار القياسي الاحتياطي عبر HTMLImageElement مع EXIF check
-  return new Promise<{ width: number; height: number } | null>((resolve) => {
+  return new Promise<ImageDimensions | null>((resolve) => {
     const img = new Image();
     img.onload = async () => {
       const w = img.naturalWidth || img.width;
@@ -173,9 +167,8 @@ export async function resolveImageDimensions(
       img.src = '';
       if (w > 0 && h > 0) {
         const exif = await getExifOrientation(src);
-        rememberDimensions(src, w, h, exif.isQuarterRotated);
-        setCachedImageAspectRatio(src, exif.isQuarterRotated ? h / w : w / h);
-        resolve(exif.isQuarterRotated ? { width: h, height: w } : { width: w, height: h });
+        const dims = rememberDimensions(src, w, h, exif.isQuarterRotated);
+        resolve(dims ? { ...dims } : null);
       } else {
         resolve(null);
       }
@@ -190,6 +183,29 @@ export async function resolveImageDimensions(
   });
 }
 
+// Return the binding's promise directly so callers keep one await and no async hop without IPC.
+function startLocalImageDimensionsBatch(
+  uncached: string[],
+): [localSrcs: string[], request: LocalBatchRequest] | undefined {
+  const localSrcs = uncached.filter((src) => src.startsWith('/local-image/'));
+  if (localSrcs.length > 0 && typeof GetBatchImageDimensions === 'function') {
+    return [localSrcs, GetBatchImageDimensions(localSrcs)];
+  }
+}
+
+function applyLocalImageDimensionsBatch(
+  localSrcs: string[],
+  batchDims: Awaited<LocalBatchRequest>,
+  onDimensions: (src: string, dims: ImageDimensions) => void,
+): void {
+  if (!batchDims || typeof batchDims !== 'object') return;
+  for (const src of localSrcs) {
+    const dims = batchDims[src];
+    const oriented = dims && rememberDimensions(src, dims.width, dims.height, dims.isRotated);
+    if (oriented) onDimensions(src, oriented);
+  }
+}
+
 /**
  * قياس الأبعاد الكاملة لمجموعة مصادر دفعة واحدة: كاش الأبعاد أولاً، ثم
  * GetBatchImageDimensions في Go بنداء IPC واحد للمحليات، ثم القياس الفردي
@@ -198,8 +214,8 @@ export async function resolveImageDimensions(
  */
 export async function resolveBatchImageDimensions(
   srcs: string[],
-): Promise<Map<string, { width: number; height: number }>> {
-  const result = new Map<string, { width: number; height: number }>();
+): Promise<Map<string, ImageDimensions>> {
+  const result = new Map<string, ImageDimensions>();
   if (!srcs || srcs.length === 0) return result;
 
   const uncached: string[] = [];
@@ -217,29 +233,16 @@ export async function resolveBatchImageDimensions(
     return result;
   }
 
-  const localSrcs = uncached.filter((s) => s.startsWith('/local-image/'));
-
-  if (localSrcs.length > 0 && typeof GetBatchImageDimensions === 'function') {
-    try {
-      const batchDims = await GetBatchImageDimensions(localSrcs);
-      if (batchDims && typeof batchDims === 'object') {
-        for (const src of localSrcs) {
-          const dims = (
-            batchDims as Record<string, { width: number; height: number; isRotated?: boolean }>
-          )[src];
-          if (dims && dims.width > 0 && dims.height > 0) {
-            rememberDimensions(src, dims.width, dims.height, dims.isRotated);
-            const oriented = dims.isRotated
-              ? { width: dims.height, height: dims.width }
-              : { width: dims.width, height: dims.height };
-            setCachedImageAspectRatio(src, oriented.width / oriented.height);
-            result.set(src, oriented);
-          }
-        }
-      }
-    } catch (e) {
-      logger.warn('[resolveBatchImageDimensions] Go batch call failed, will fallback:', e);
+  try {
+    const batch = startLocalImageDimensionsBatch(uncached);
+    if (batch) {
+      const [localSrcs, request] = batch;
+      applyLocalImageDimensionsBatch(localSrcs, await request, (src, dims) => {
+        result.set(src, { ...dims });
+      });
     }
+  } catch (e) {
+    logger.warn('[resolveBatchImageDimensions] Go batch call failed, will fallback:', e);
   }
 
   const stillUnresolved = uncached.filter((s) => !result.has(s));
@@ -279,28 +282,16 @@ export async function resolveBatchImageAspectRatios(srcs: string[]): Promise<Map
     return result;
   }
 
-  // فرز المسارات المحلية لاستدعائها دفعة واحدة عبر Go GetBatchImageDimensions
-  const localSrcs = uncached.filter((s) => s.startsWith('/local-image/'));
-
-  if (localSrcs.length > 0 && typeof GetBatchImageDimensions === 'function') {
-    try {
-      const batchDims = await GetBatchImageDimensions(localSrcs);
-      if (batchDims && typeof batchDims === 'object') {
-        for (const src of localSrcs) {
-          const dims = (
-            batchDims as Record<string, { width: number; height: number; isRotated?: boolean }>
-          )[src];
-          if (dims && dims.width > 0 && dims.height > 0) {
-            rememberDimensions(src, dims.width, dims.height, dims.isRotated);
-            const aspect = dims.isRotated ? dims.height / dims.width : dims.width / dims.height;
-            setCachedImageAspectRatio(src, aspect);
-            result.set(src, aspect);
-          }
-        }
-      }
-    } catch (e) {
-      logger.warn('[resolveBatchImageAspectRatios] Go batch call failed, will fallback:', e);
+  try {
+    const batch = startLocalImageDimensionsBatch(uncached);
+    if (batch) {
+      const [localSrcs, request] = batch;
+      applyLocalImageDimensionsBatch(localSrcs, await request, (src, dims) => {
+        result.set(src, dims.width / dims.height);
+      });
     }
+  } catch (e) {
+    logger.warn('[resolveBatchImageAspectRatios] Go batch call failed, will fallback:', e);
   }
 
   // معالجة أي مسار لم يتم حله بعد (غير محلي أو فشل في Go) بالتوازي

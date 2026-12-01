@@ -1,6 +1,85 @@
 import { describe, it, expect } from 'vitest';
 
-import { getSnapPositions, getSnapPositionsWithTargets } from '../src/lib/canvas/snap-utils';
+import {
+  buildDragSnapIndex,
+  getDragSnapPositions,
+  getSnapPositions,
+  getSnapPositionsWithTargets,
+} from '../src/lib/canvas/snap-utils';
+
+const targetsAt = (...values: number[]) => values.map((value) => ({ value, origin: 'element' }));
+
+describe('indexed drag snapping', () => {
+  it('matches the linear move scan across a dense, unsorted scene with and without grid', () => {
+    const vTargets = targetsAt(NaN, -1, 0, 0.5, 1, Infinity);
+    const hTargets = targetsAt(0, 0.5, 1);
+    for (let i = 0; i < 311; i++) {
+      vTargets.push({ value: ((i * 157) % 307) / 256 - 0.125, origin: 'element' });
+      hTargets.push({ value: ((i * 89) % 283) / 256 - 0.125, origin: 'user-guide' });
+    }
+    for (const grid of [undefined, { stepX: 0.0625, stepY: 0.09375 }]) {
+      const index = buildDragSnapIndex(vTargets, hTargets, grid);
+      for (let i = 0; i < 200; i++) {
+        const x = ((i * 37) % 199) / 137 - 0.25;
+        const y = ((i * 53) % 197) / 143 - 0.25;
+        const w = (i % 17) / 97;
+        const h = (i % 11) / 83;
+        expect(getDragSnapPositions(x, y, w, h, index, 0.008, 0.005)).toEqual(
+          getSnapPositionsWithTargets(x, y, w, h, vTargets, hTargets, 0.008, 0.005, null, grid),
+        );
+      }
+    }
+  });
+
+  it('breaks ties by original target order before edge order and emits vertical then horizontal', () => {
+    // The earlier X target hits the right edge; the later target hits the left.
+    // On Y the same target is equidistant from the top and center.
+    const index = buildDragSnapIndex(targetsAt(0.625, 0.125), targetsAt(0.375));
+    expect(getDragSnapPositions(0.125, 0.25, 0.5, 0.5, index, 0.25, 0.25)).toEqual({
+      x: 0.125,
+      y: 0.375,
+      w: 0.5,
+      h: 0.5,
+      guides: [
+        { type: 'v', coord: 0.625 },
+        { type: 'h', coord: 0.375 },
+      ],
+    });
+
+    const equidistant = buildDragSnapIndex(targetsAt(0.625, 0.375, 0.625), []);
+    expect(getDragSnapPositions(0.5, 0.5, 0, 0, equidistant, 0.25, 0.25).x).toBe(0.625);
+  });
+
+  it('keeps the first target when multiple distances on the same side round to a tie', () => {
+    const nearZero = targetsAt(0, Number.MIN_VALUE, Number.EPSILON / 16, 2);
+    const index = buildDragSnapIndex(nearZero, [], undefined);
+    expect(getDragSnapPositions(0.5, 0.5, 0, 0, index, 0.75, 0.75).guides).toEqual([
+      { type: 'v', coord: 0 },
+    ]);
+  });
+
+  it('lets grid win ties, lets closer targets win, and keeps the threshold exclusive', () => {
+    const index = buildDragSnapIndex(targetsAt(0), targetsAt(0.1875), { stepX: 0.25, stepY: 0.25 });
+    const result = getDragSnapPositions(0.125, 0.125, 0.5, 0, index, 0.25, 0.25);
+    expect(result).toEqual({
+      x: 0.25,
+      y: 0.1875,
+      w: 0.5,
+      h: 0,
+      guides: [
+        { type: 'v', coord: 0.25 },
+        { type: 'h', coord: 0.1875 },
+      ],
+    });
+    expect(getDragSnapPositions(0.125, 0.125, 0.5, 0, index, 0.125, 0.0625)).toEqual({
+      x: 0.125,
+      y: 0.125,
+      w: 0.5,
+      h: 0,
+      guides: [],
+    });
+  });
+});
 
 describe('snap-utils - Magnetic Alignment (Snap to Grid/Guides) Tests', () => {
   const vTargets = [

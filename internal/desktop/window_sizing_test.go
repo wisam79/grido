@@ -1,9 +1,6 @@
 package desktop
 
-import (
-	"runtime"
-	"testing"
-)
+import "testing"
 
 func TestResolveDefaultWindowSize(t *testing.T) {
 	tests := []struct {
@@ -41,70 +38,57 @@ func TestSanitizeRestoredSize(t *testing.T) {
 	}
 }
 
-func TestClampWindowToWorkArea(t *testing.T) {
-	area := ScreenWorkArea{X: 0, Y: 0, W: 1920, H: 1040}
-
-	// داخل الحدود: لا تعديل
-	if w, h, x, y := ClampWindowToWorkArea(960, 640, 100, 100, []ScreenWorkArea{area}); w != 960 || h != 640 || x != 100 || y != 100 {
-		t.Fatalf("inside bounds modified: %dx%d @%d,%d", w, h, x, y)
+func TestResolveInitialWindow(t *testing.T) {
+	// Secondary precedes primary and has nonzero/negative logical origins.
+	layout := []WindowScreen{
+		{Bounds: ScreenWorkArea{X: -1440, Y: -180, W: 1440, H: 900}, WorkArea: ScreenWorkArea{X: -1440, Y: -140, W: 1440, H: 860}},
+		{Bounds: ScreenWorkArea{W: 1920, H: 1080}, WorkArea: ScreenWorkArea{W: 1920, H: 1040}, Primary: true},
 	}
-
-	// أكبر من المساحة: يتقلص ويثبت عند الأصل
-	if w, h, x, y := ClampWindowToWorkArea(2500, 1400, -200, -100, []ScreenWorkArea{area}); w != 1920 || h != 1040 || x != 0 || y != 0 {
-		t.Fatalf("oversize not clamped: %dx%d @%d,%d", w, h, x, y)
+	tests := []struct {
+		name   string
+		saved  *WindowState
+		layout []WindowScreen
+		want   WindowState
+		screen int
+	}{
+		{"first launch centres on primary", nil, layout, WindowState{Width: 1280, Height: 800, X: 320, Y: 120}, 1},
+		{"zero is a real saved position", &WindowState{Width: 1100, Height: 700}, layout, WindowState{Width: 1100, Height: 700}, 1},
+		{"negative position is restored", &WindowState{Width: 1060, Height: 640, X: -1250, Y: -120}, layout, WindowState{Width: 1060, Height: 640, X: -1250, Y: -120}, 0},
+		{"logical work area excludes taskbar", &WindowState{Width: 1800, Height: 1000, X: -1300, Y: -165, Max: true}, layout, WindowState{Width: 1440, Height: 860, X: -1440, Y: -140, Max: true}, 0},
+		{"right and bottom edges clamped together", &WindowState{Width: 1100, Height: 700, X: 1700, Y: 1020}, layout, WindowState{Width: 1100, Height: 700, X: 820, Y: 340}, 1},
+		{"removed monitor falls back to primary", &WindowState{Width: 1080, Height: 600, X: 3300, Y: -900, Max: true}, layout, WindowState{Width: 1080, Height: 600, X: 420, Y: 220, Max: true}, 1},
+		{"legacy default sized on its monitor", &WindowState{Width: 960, Height: 640, X: -1300, Y: -140}, layout, WindowState{Width: 1280, Height: 800, X: -1300, Y: -140}, 0},
+		{"tiny work area still fits", nil, []WindowScreen{{WorkArea: ScreenWorkArea{X: 40, W: 710, H: 420}}}, WindowState{Width: 710, Height: 420, X: 40}, 0},
+		{"unknown layout defers centering to Wails", &WindowState{Width: 1100, Height: 700, X: -200, Max: true}, []WindowScreen{{Primary: true}}, WindowState{Width: 1100, Height: 700, Max: true}, -1},
 	}
-
-	// متجاوز من اليمين والأسفل (خلف شريط المهام): يُسحب للداخل
-	if w, h, x, y := ClampWindowToWorkArea(960, 640, 1100, 500, []ScreenWorkArea{area}); x+w != 1920 || y+h != 1040 {
-		t.Fatalf("overflow not pulled inside: %dx%d @%d,%d", w, h, x, y)
-	}
-
-	// بلا مساحات: يُرجع كما هو
-	if w, h, x, y := ClampWindowToWorkArea(960, 640, 100, 100, nil); w != 960 || h != 640 || x != 100 || y != 100 {
-		t.Fatalf("empty areas modified: %dx%d @%d,%d", w, h, x, y)
-	}
-
-	// شاشة ثانية: تُختار مساحتها لا الأولى
-	areas := []ScreenWorkArea{area, {X: 1920, Y: 0, W: 1366, H: 728}}
-	if w, h, x, y := ClampWindowToWorkArea(2000, 900, 2000, 100, areas); w != 1366 || x != 1920 {
-		t.Fatalf("second monitor not picked: %dx%d @%d,%d", w, h, x, y)
-	}
-}
-
-func TestWorkAreasAround(t *testing.T) {
-	// على المنصات بلا استعلام شاشات (أو إن فشل الاستعلام) تُرجع لا شيء،
-	// فيبقى المقاس والموضع بلا تعديل — وهذا سلوك مقصود لا خطأ.
-	areas := WorkAreasAround(0, 0)
-	if len(areas) > 1 {
-		t.Fatalf("WorkAreasAround أعادت %d مساحات، المتوقع واحدة على الأكثر", len(areas))
-	}
-	if len(areas) == 0 {
-		return
-	}
-	area := areas[0]
-	if area.W <= 0 || area.H <= 0 {
-		t.Fatalf("مساحة عمل بأبعاد غير موجبة: %+v", area)
-	}
-	w, h, _, _ := ClampWindowToWorkArea(DefaultWindowWidth, DefaultWindowHeight, area.X, area.Y, areas)
-	if w > area.W || h > area.H {
-		t.Fatalf("الحجم %dx%d يتجاوز مساحة العمل %+v", w, h, area)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if actual, screen := ResolveInitialWindow(tt.saved, tt.layout); actual != tt.want || screen != tt.screen {
+				t.Fatalf("ResolveInitialWindow = %+v on %d, want %+v on %d", actual, screen, tt.want, tt.screen)
+			}
+		})
 	}
 }
 
-func TestWorkAreaForPointOrPrimaryOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("استعلام مساحة العمل الأصلي مُنفَّذ على ويندوز فقط")
+func TestObserveWindowBoundsPreservesNormalGeometry(t *testing.T) {
+	initial := WindowState{Width: 1200, Height: 720, X: -1340, Y: -40}
+	state := initial
+	if !state.ObserveBounds(ScreenWorkArea{W: 1920, H: 1080}, true, false, false) || !state.Max {
+		t.Fatal("maximize transition was not reported")
 	}
-	area, ok := WorkAreaForPointOrPrimary(0, 0)
-	if !ok {
-		t.Fatal("ويندوز لم يُرجع مساحة عمل للشاشة الأساسية")
+	maximized := initial
+	maximized.Max = true
+	if state.ObserveBounds(ScreenWorkArea{X: -32000, Y: -32000, W: 160, H: 30}, false, true, false) || state != maximized {
+		t.Fatalf("minimize overwrote normal bounds or maximized state: %+v", state)
 	}
-	if area.W <= 0 || area.H <= 0 || area.W > MaxSaneWidth*2 || area.H > MaxSaneHeight*2 {
-		t.Fatalf("مساحة عمل غير معقولة: %+v", area)
+	if state.ObserveBounds(ScreenWorkArea{W: 1920, H: 1080}, false, false, true) || state != maximized {
+		t.Fatalf("fullscreen overwrote normal bounds or maximized state: %+v", state)
 	}
-	// التقاطع مع الشاشة الأساسية: نقطة (0,0) أو أصل مساحة العمل نفسها
-	// يجب أن تُرجع نفس المساحة (الثبات يمنع انزلاق الموضع عند كل تشغيل)
-	if again, ok := WorkAreaForPointOrPrimary(area.X+1, area.Y+1); ok && again != area {
-		t.Fatalf("استعلامان متتاليان أعادا مساحتين مختلفتين: %+v و %+v", area, again)
+	if state.ObserveBounds(ScreenWorkArea{}, false, false, false) || state != maximized {
+		t.Fatalf("unavailable bounds overwrote state: %+v", state)
+	}
+	if !state.ObserveBounds(ScreenWorkArea{X: 0, Y: -180, W: 1040, H: 640}, false, false, false) ||
+		state != (WindowState{Width: 1040, Height: 640, X: 0, Y: -180}) {
+		t.Fatalf("restore did not capture one complete rectangle: %+v", state)
 	}
 }

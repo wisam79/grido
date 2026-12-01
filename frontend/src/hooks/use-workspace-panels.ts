@@ -346,8 +346,9 @@ export function useWorkspacePanels() {
       // استعادة الحالة السابقة للألواح بدقة دون الكتابة فوق التفضيلات
       setIsZenActive(false);
       setIsInspectorSuppressed(savedZenStateRef.current.wasInspectorSuppressed);
+      // The dual-panel threshold controls defaults, not the user's pre-Zen docked layout.
       setIsTemplatesDrawerOpenState(
-        windowWidth >= DUAL_PANEL_MIN_WIDTH && savedZenStateRef.current.wasDrawerOpen,
+        breakpoint !== 'compact' && savedZenStateRef.current.wasDrawerOpen,
       );
       setIsInspectorPinnedState(savedZenStateRef.current.wasInspectorPinned);
       setActivePanelState(savedZenStateRef.current.lastActivePanel);
@@ -370,7 +371,6 @@ export function useWorkspacePanels() {
   }, [
     breakpoint,
     isZenActive,
-    windowWidth,
     setIsTemplatesDrawerOpenState,
     isTemplatesDrawerOpen,
     isInspectorPinned,

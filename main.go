@@ -119,69 +119,17 @@ func main() {
 	backupSvc := service.NewBackupService(projectRepo, licenseRepo)
 	backupHandler := handlers.NewBackupHandler(backupSvc)
 
-	// استعادة أبعاد وموقع النافذة من الجلسة السابقة.
-	// الافتراضي 1280×800: كان 960×640 — وهو أصغر من نقطة انكسار الواجهة
-	// (1024) فيفتح التطبيق في الوضع المدمج بلا ألواح جانبية إطلاقاً، ويتقلص
-	// تلقائياً على الشاشات الأصغر من المفضل (انظر internal/desktop).
-	initialWidth := desktop.DefaultWindowWidth
-	initialHeight := desktop.DefaultWindowHeight
-	if area, ok := desktop.WorkAreaForPointOrPrimary(0, 0); ok {
-		initialWidth, initialHeight = desktop.ResolveDefaultWindowSize(area.W, area.H)
-	}
-	initialX := 0
-	initialY := 0
-	hasSavedPos := false
-	startMax := false
-
-	if state, err := desktop.LoadWindowState(); err == nil {
-		if state.Width > 0 && state.Height > 0 {
-			// المقاسات الافتراضية القديمة (960×640 و 1024×720) تُرقّى مرة واحدة
-			// للافتراضي الجديد — وإلا بقي المستخدمون الحاليون على مقاس يخفي الألواح.
-			// أي مقاس اختاره المستخدم بنفسه يبقى كما هو (بعد تنظيف التالف منه).
-			if !desktop.IsLegacyDefaultWindowSize(state.Width, state.Height) {
-				initialWidth, initialHeight = desktop.SanitizeRestoredSize(state.Width, state.Height)
-			}
-		}
-		const maxScreenSize = 50000
-		if state.X > -maxScreenSize && state.X < maxScreenSize &&
-			state.Y > -maxScreenSize && state.Y < maxScreenSize &&
-			(state.X != 0 || state.Y != 0) &&
-			desktop.IsPointOnAnyMonitor(state.X+50, state.Y+50) {
-			// احصر النافذة المستعادة داخل مساحة عمل الشاشة نفسها (ناقص شريط
-			// المهام) فلا يُفتح جزء منها خارج الشاشة أو خلف شريط المهام
-			initialWidth, initialHeight, initialX, initialY = desktop.ClampWindowToWorkArea(
-				initialWidth, initialHeight, state.X, state.Y, desktop.WorkAreasAround(state.X+50, state.Y+50))
-			hasSavedPos = true
-		}
-		startMax = state.Max
-	}
-
 	appInstance := NewApp(repository.NewCustomTemplateRepository(db))
 	appInstance.licenseSvc = licenseSvc
 	// 🧠 جسر العمل الثقيل: توليد ورقة الطباعة يمنع تقليم الذاكرة التلقائي أثناءه
 	service.SetPrintMemoryBridge(appInstance.memorySvc)
 
-	// 🖼️ دعم خيار "فتح باستخدام" وسحب الملفات على أيقونة التطبيق (CLI file open)
-	if len(os.Args) > 1 {
-		for _, arg := range os.Args[1:] {
-			if strings.HasPrefix(arg, "-") {
-				continue
-			}
-			if fi, err := os.Stat(arg); err == nil && !fi.IsDir() && isImageFilePath(arg) {
-				appInstance.setStartupFile(arg)
-			}
-		}
-	}
+	workingDir, _ := os.Getwd()
+	appInstance.fileOpenInbox.enqueue(shellOpenPaths(os.Args, workingDir))
 
-	var mainWindow *application.WebviewWindow
-
-	// 📥 طابور حمولات المثيل الثاني (Single Instance) — يُملأ قبل وجود النافذة:
-	// Wails يُشغّل OnSecondInstanceLaunch على goroutine مستقلة لحظة وصول إشعار
-	// المثيل الثاني (الطابور في newSingleInstanceManager يعمل منذ application.New)،
-	// أي أن النافذة قد لا تكون قد أُنشئت بعد — فقراءة mainWindow فوراً كانت
-	// سباق بيانات، وقد تُفقد Show/Focus/UnMinimise وحدث file-opened كاملاً.
-	// نراكم الحمولة هنا ثم تُصرَّف بعد اكتمال التهيئة (انظر drain أدناه).
-	secondInstanceQueue := make(chan application.SecondInstanceData, 8)
+	// Only the activation signal is coalesced. Every file is queued before
+	// signaling, including launches that arrive before the platform is ready.
+	secondInstanceWake := make(chan struct{}, 1)
 
 	// 🔔 تهيئة خدمة الإشعارات التفاعلية لويندوز
 	notifSvc := notifications.New()
@@ -254,13 +202,10 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "grido-studio-single-instance-lock-v1",
 			OnSecondInstanceLaunch: func(secondInstanceData application.SecondInstanceData) {
-				// 🛡️ إرسال غير محجوب: طابور ممتلئ أو لا مستهلك بعد لا يجوز أن
-				// يُعلّق خيط أحداث المثيل الثاني — نُسجّل الفقدان صراحةً.
+				appInstance.fileOpenInbox.enqueue(shellOpenPaths(secondInstanceData.Args, secondInstanceData.WorkingDir))
 				select {
-				case secondInstanceQueue <- secondInstanceData:
+				case secondInstanceWake <- struct{}{}:
 				default:
-					slog.Warn("Second instance launch payload dropped — queue is full",
-						"args", len(secondInstanceData.Args))
 				}
 			},
 		},
@@ -277,16 +222,50 @@ func main() {
 	configureRuntimeHarness(&appOptions)
 	wailsApp := application.New(appOptions)
 
+	appInstance.prepareDesktop = func() {
+		setupDesktop(wailsApp, appInstance, secondInstanceWake)
+	}
+	if err := wailsApp.Run(); err != nil {
+		repository.StopCleanupUnusedMedia()
+		_ = repository.CloseDB()
+		slog.Error("Wails run encountered an error", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+// setupDesktop runs from ServiceStartup, after Wails initializes the platform
+// and its logical screens, but before Wails runs the deferred window and tray.
+func setupDesktop(wailsApp *application.App, appInstance *App, secondInstanceWake <-chan struct{}) {
+	var saved *desktop.WindowState
+	if state, err := desktop.LoadWindowState(); err == nil {
+		saved = &state
+	}
+	screens := wailsApp.Screen.GetAll()
+	layout := make([]desktop.WindowScreen, len(screens))
+	for i, screen := range screens {
+		if screen != nil {
+			layout[i] = desktop.WindowScreen{
+				Bounds: windowArea(screen.Bounds), WorkArea: windowArea(screen.WorkArea), Primary: screen.IsPrimary,
+			}
+		}
+	}
+	initial, screenIndex := desktop.ResolveInitialWindow(saved, layout)
+	minWidth, minHeight := desktop.WindowMinWidth, desktop.WindowMinHeight
+	if screenIndex >= 0 {
+		minWidth = min(minWidth, layout[screenIndex].WorkArea.W)
+		minHeight = min(minHeight, layout[screenIndex].WorkArea.H)
+	}
+
 	// إعداد خيارات النافذة الرئيسية مع خامة Mica الأصلية وسحب بدون تأخير
 	// ملاحظة: DefaultContextMenuDisabled يُترك false عمداً لأن الواجهة
 	// (frontend/src/main.tsx) تمنع قائمة السياق في الإنتاج مع السماح بها داخل حقول النص للنسخ واللصق.
 	winOptions := application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     "Grido Studio",
-		Width:     initialWidth,
-		Height:    initialHeight,
-		MinWidth:  840,
-		MinHeight: 560,
+		Width:     initial.Width,
+		Height:    initial.Height,
+		MinWidth:  minWidth,
+		MinHeight: minHeight,
 		Frameless: true,
 		// 🪟 قاعدة دورة حياة Wails v3: لا `Hidden: true` + انتظار غير متزامن
 		// لإظهار النافذة من خيط مختلف (سباق مع Win32/WebView2 قد يُلغي
@@ -311,36 +290,23 @@ func main() {
 		URL: "/",
 	}
 
-	if startMax {
+	if initial.Max {
 		winOptions.StartState = application.WindowStateMaximised
 	} else {
 		winOptions.StartState = application.WindowStateNormal
 	}
 
-	if hasSavedPos {
-		winOptions.X = initialX
-		winOptions.Y = initialY
+	if screenIndex >= 0 {
+		// With no Screen override, WindowXY is an absolute logical desktop
+		// coordinate, including a secondary monitor left/above the primary.
+		winOptions.InitialPosition = application.WindowXY
+		winOptions.X, winOptions.Y = initial.X, initial.Y
 	} else {
 		winOptions.InitialPosition = application.WindowCentered
 	}
 
-	mainWindow = wailsApp.Window.NewWithOptions(winOptions)
+	mainWindow := wailsApp.Window.NewWithOptions(winOptions)
 	appInstance.desktopSvc.SetMainWindow(mainWindow)
-
-	// 🪟 النافذة تُنشأ الآن ظاهرة (Hidden:false + StartState) فلا حاجة لروتين
-	// إظهار مؤجَّل. نكتفي بتأكيد التركيز مرة واحدة:
-	// WindowRuntimeReady قد يصل أكثر من مرة (إعادة تحميل/استرجاع WebView2)،
-	// فمرحلة الإقلاع محميّة بـ sync.Once — Once.Do لا يعيد شيئاً أبداً.
-	// 🧹 تقليم ذاكرة الإقلاع مصدره الوحيد MemoryService.StartAutoTrim
-	// (بعد startupTrimDelay) — أُزيل التقليم المزدوج الذي كان هنا، فدورتان
-	// متقاربتان عند الإقلاع هدر بلا فائدة والدمج داخل الخدمة يغطي الباقي.
-	var runtimeReadyOnce sync.Once
-	mainWindow.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
-		runtimeReadyOnce.Do(func() {
-			mainWindow.Show()
-			mainWindow.Focus()
-		})
-	})
 
 	// 🧹 تفريغ ذاكرة العمل عند تصغير النافذة فقط — وبخنق زمني 5 دقائق:
 	// فقدان التركيز أُزيل تماماً لأنه لا يعني ضغط ذاكرة إطلاقاً؛ المستخدم
@@ -364,38 +330,6 @@ func main() {
 	// لتحديث حالة الترخيص عند العودة من وضع السكون (use-app-bootstrap.ts).
 	wailsApp.Event.OnApplicationEvent(events.Common.SystemDidWake, func(_ *application.ApplicationEvent) {
 		wailsApp.Event.Emit("app:resume")
-	})
-
-	// 📥 تصريف حمولات المثيل الثاني بعد وجود النافذة — يُغلق الفتحة بين
-	// application.New (بداية الاستماع لإشارات المثيل الثاني) وإنشاء النافذة:
-	// أي حمولة وصلت قبله تُعالج الآن بالترتيب، فلا يُفقد إظهار/تركيز النافذة
-	// ولا حدث file-opened الذي يستمعه الواجهة. ينتهي تلقائياً عند إلغاء سياق التطبيق.
-	utils.SafeGo("main.second-instance-drain", func() {
-		appCtx := wailsApp.Context()
-		for {
-			var secondInstanceData application.SecondInstanceData
-			select {
-			case secondInstanceData = <-secondInstanceQueue:
-			case <-appCtx.Done():
-				return
-			}
-			if mainWindow == nil {
-				continue
-			}
-			if mainWindow.IsMinimised() {
-				mainWindow.UnMinimise()
-			}
-			mainWindow.Show()
-			mainWindow.Focus()
-			for _, arg := range secondInstanceData.Args {
-				if strings.HasPrefix(arg, "-") {
-					continue
-				}
-				if fi, err := os.Stat(arg); err == nil && !fi.IsDir() && isImageFilePath(arg) {
-					wailsApp.Event.Emit("file-opened", arg)
-				}
-			}
-		}
 	})
 
 	// 📂 معالجة سحب وإفلات الملفات من نظام التشغيل مباشرة
@@ -422,101 +356,87 @@ func main() {
 		}
 	})
 
-	// ── تتبع أبعاد النافذة قبل التكبير (Restored Geometry) ─────────────
-	// عند الإغلاق أثناء التكبير، mainWindow.Size() تُرجع أبعاد الشاشة
-	// الكاملة — وإذا فُفتح التطبيق لاحقاً على شاشة أصغر بحالة max=false
-	// (شاشة فُصلت مثلاً)، تظهر النافذة بحجم مبالغ فيه.
-	// الحل: نتذكر آخر أبعاد وموضع "طبيعي" ونحفظها بدل أبعاد التكبير.
-	//
-	// 🔒 سباق البيانات: Wails يُوزّع كل مستمع حدث نافذة على goroutine مستقلة
-	// (WebviewWindow.HandleWindowEvent → `go func()` لكل مستمع)، فكانت
-	// restoredW/H و restoredX/Y و lastMaximised تُقرأ وتُكتب بالتوازي من
-	// مسارات WindowDidResize و WindowDidMove و WindowClosing والحفظ الدوري.
-	// القاعدة الصارمة: استدعِ Wails أولاً (Size/Position/IsMaximised) ثم
-	// اقفل القفل واكتب — فلا يُحمل القفل أبداً أثناء نداء Wails (InvokeSync
-	// ينتظر خيط الواجهة الرئيسي، وحمله أثناء نداء آخر قد يُشلّ الإقلاع).
+	// Wails dispatches event listeners concurrently. Read the state and full
+	// logical Bounds together on the UI thread, then publish one snapshot.
 	var geometryMu sync.Mutex
-	restoredW, restoredH := initialWidth, initialHeight
-	restoredX, restoredY := initialX, initialY
-
-	// تحديث الأبعاد الطبيعية عند كل تغيير حجم/موضع بشرط عدم التكبير، وبثّ حالة التكبير
-	// بثّ حالة التكبير عند تغيّرها فقط — كان يُبثّ في كل دورة WindowDidResize
-	// حتى مع ثبات القيمة فيُغرق الواجهة برسائل بلا معلومة أثناء سحب حدّ النافذة.
-	lastMaximised := mainWindow.IsMaximised()
-	mainWindow.OnWindowEvent(events.Common.WindowDidResize, func(_ *application.WindowEvent) {
-		isMax := mainWindow.IsMaximised()
-		if !isMax && !mainWindow.IsFullscreen() {
-			sizeW, sizeH := mainWindow.Size()
+	geometry := initial
+	updateGeometry := func(_ *application.WindowEvent) {
+		application.InvokeSync(func() {
+			isMax := mainWindow.IsMaximised()
+			isMin := mainWindow.IsMinimised()
+			isFull := mainWindow.IsFullscreen()
+			var bounds desktop.ScreenWorkArea
+			if !isMax && !isMin && !isFull {
+				bounds = windowArea(mainWindow.Bounds())
+			}
 			geometryMu.Lock()
-			restoredW, restoredH = sizeW, sizeH
+			maxChanged := geometry.ObserveBounds(bounds, isMax, isMin, isFull)
 			geometryMu.Unlock()
-		}
-		geometryMu.Lock()
-		maxChanged := isMax != lastMaximised
-		if maxChanged {
-			lastMaximised = isMax
-		}
-		geometryMu.Unlock()
-		if maxChanged {
-			wailsApp.Event.Emit("window-maximized-changed", isMax)
-		}
-	})
-	mainWindow.OnWindowEvent(events.Common.WindowDidMove, func(_ *application.WindowEvent) {
-		if !mainWindow.IsMaximised() && !mainWindow.IsFullscreen() {
-			posX, posY := mainWindow.Position()
-			geometryMu.Lock()
-			restoredX, restoredY = posX, posY
-			geometryMu.Unlock()
-		}
-	})
-
-	// ── دالة مساعدة لبناء حالة النافذة الحالية ─────────────────────────
-	buildWindowState := func() desktop.WindowState {
-		isMax := mainWindow.IsMaximised()
-		var w, h, x, y int
-		if isMax {
-			geometryMu.Lock()
-			w, h, x, y = restoredW, restoredH, restoredX, restoredY
-			geometryMu.Unlock()
-		} else {
-			w, h = mainWindow.Size()
-			x, y = mainWindow.Position()
-		}
-		return desktop.WindowState{Width: w, Height: h, X: x, Y: y, Max: isMax}
+			if maxChanged {
+				wailsApp.Event.Emit("window-maximized-changed", isMax)
+			}
+		})
+	}
+	for _, event := range []events.WindowEventType{
+		events.Common.WindowDidResize, events.Common.WindowDidMove,
+		events.Common.WindowMaximise, events.Common.WindowUnMaximise,
+		events.Common.WindowMinimise, events.Common.WindowUnMinimise,
+		events.Common.WindowFullscreen, events.Common.WindowUnFullscreen,
+	} {
+		mainWindow.OnWindowEvent(event, updateGeometry)
 	}
 
-	// 🔒 قفل مستقل لكتابة ملف حالة النافذة: SaveWindowState ليس مؤمّناً
-	// داخلياً (مسار .tmp واحد تحت utils.AtomicWriteFile)، وخيط الإغلاق
-	// والحفظ الدوري كل 30 ثانية يعملان معاً — التسلسل هنا يمنع تداخل
-	// كتابتين على نفس الملف.
+	// Hidden stays false; the first RuntimeReady confirms focus and releases
+	// activation signals that arrived before there was a native window.
+	var runtimeReadyOnce sync.Once
+	mainWindow.OnWindowEvent(events.Common.WindowRuntimeReady, func(event *application.WindowEvent) {
+		updateGeometry(event)
+		runtimeReadyOnce.Do(func() {
+			mainWindow.Show()
+			mainWindow.Focus()
+			utils.SafeGo("main.second-instance-wake", func() {
+				ctx := wailsApp.Context()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-secondInstanceWake:
+						if ctx.Err() != nil {
+							return
+						}
+						if mainWindow.IsMinimised() {
+							mainWindow.UnMinimise()
+						}
+						mainWindow.Show()
+						mainWindow.Focus()
+						wailsApp.Event.Emit("file-opened") // wake only; the inbox owns payloads
+					}
+				}
+			})
+		})
+	})
+
+	// Disk writes take no dependency on the UI thread, so shutdown can safely
+	// join the autosave loop even while it is persisting a snapshot.
 	var saveStateMu sync.Mutex
 	saveWindowStateNow := func() {
-		state := buildWindowState()
 		saveStateMu.Lock()
 		defer saveStateMu.Unlock()
+		geometryMu.Lock()
+		state := geometry
+		geometryMu.Unlock()
 		_ = desktop.SaveWindowState(state)
 	}
-
-	// ⏱️ حفظ دوري كل 30 ثانية — يحمي من فقدان الحالة عند الإغلاق القسري
-	// (kill, crash, انقطاع كهربائي). الحفظ ذري (AtomicWriteFile) فلا فساد.
-	stopWindowStateCh := make(chan struct{})
-	windowStateDoneCh := make(chan struct{})
-	var stopWindowStateOnce sync.Once
-	stopWindowStateAutosave := func() {
-		stopWindowStateOnce.Do(func() {
-			close(stopWindowStateCh)
-		})
-		<-windowStateDoneCh
-	}
+	windowStateDone := make(chan struct{})
 	utils.SafeGo("main.window-state-autosave", func() {
-		defer close(windowStateDoneCh)
+		defer close(windowStateDone)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				saveWindowStateNow()
-			case <-stopWindowStateCh:
+			case <-wailsApp.Context().Done():
 				return
 			}
 		}
@@ -524,7 +444,10 @@ func main() {
 
 	// ── منسق الإغلاق النظيف الموحد لكل نقاط الدخول ──
 	quitCoordinator := service.NewQuitCoordinator(service.QuitCoordinatorHooks{
-		SaveWindowState: saveWindowStateNow,
+		SaveWindowState: func() {
+			updateGeometry(nil)
+			saveWindowStateNow()
+		},
 		EmitQuitRequested: func(requestID uint64) {
 			wailsApp.Event.Emit(appQuitEvent, map[string]any{"requestId": requestID})
 		},
@@ -536,7 +459,7 @@ func main() {
 
 	// 🗂️ أيقونة صينية النظام: نقطة استعادة دائمة للنافذة (إظهار/تركيز) ومسار
 	// خروج سريع، فتبقى واجهة التطبيق قابلة للوصول أثناء عمليات الخلفية.
-	// الاستدعاء قبل Run صحيح ومقصود: Wails يؤجّل إنشاء الصينية حتى الإقلاع.
+	// Wails defers native tray creation until the platform event loop starts.
 	SetupSystemTray(wailsApp, mainWindow, quitCoordinator)
 
 	// ── إغلاق النافذة: حفظ الحالة ثم خروج نظيف (عقد app:quit-requested) ──
@@ -560,18 +483,15 @@ func main() {
 		// 🛑 الخروج المؤكَّد: نُلغي مؤقت أمان الخروج المعلّق، ثم نوقف الحلقات
 		// الخلفية قبل ServiceShutdown ثم إغلاق DB في PostShutdown.
 		quitCoordinator.CancelOnShutdown()
-		stopWindowStateAutosave()
+		<-windowStateDone
+		updateGeometry(nil)
+		saveWindowStateNow()
 		repository.StopCleanupUnusedMedia()
 	})
+}
 
-	err = wailsApp.Run()
-	if err != nil {
-		stopWindowStateAutosave()
-		repository.StopCleanupUnusedMedia()
-		_ = repository.CloseDB()
-		slog.Error("Wails run encountered an error", "error", err.Error())
-		os.Exit(1)
-	}
+func windowArea(bounds application.Rect) desktop.ScreenWorkArea {
+	return desktop.ScreenWorkArea{X: bounds.X, Y: bounds.Y, W: bounds.Width, H: bounds.Height}
 }
 
 func createAssetHandler(app *App) http.Handler {

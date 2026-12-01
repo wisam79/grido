@@ -3,13 +3,14 @@
 package service
 
 import (
+	"context"
 	"fmt"
 
 	"grido/internal/core/domain"
 )
 
-// PrintImageDirectGDI — stub لأنظمة غير ويندوز: الطباعة المباشرة عبر GDI مخصصة لنظام Windows.
-func (s *PrintService) PrintImageDirectGDI(_ domain.DirectPrintRequest) (int32, error) {
+// printImageDirectGDI — stub لأنظمة غير ويندوز: الطباعة المباشرة عبر GDI مخصصة لنظام Windows.
+func (s *PrintService) printImageDirectGDI(_ context.Context, _ domain.DirectPrintRequest) (int32, error) {
 	return 0, fmt.Errorf("الطباعة المباشرة عبر Win32 GDI غير مدعومة إلا على نظام Windows")
 }
 

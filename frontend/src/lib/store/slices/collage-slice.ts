@@ -16,6 +16,7 @@ import { recenterElementsOnResize } from '../../canvas/resize-elements';
 import { findPaperByMm, mmToPx, pxToMm } from '../../canvas/units';
 import { clamp } from '../../clamp';
 import { clampSlotZoom } from '../../export/export-primitives';
+import { getDocumentSession } from '../../io/document-session';
 import { AUTOFILL_IMAGE_LIMIT } from '../../schema';
 import {
   COLLAGE_TEMPLATES,
@@ -45,12 +46,12 @@ const EPSILON_BOUNDS = 1e-9;
 /** تحمّل floating-point لفحص التداخل بالبكسل — أصغر من أن يُرى بالعين */
 const EPSILON_OVERLAP = 1e-6;
 const replacementEpochBySlot = new Map<string, number>();
-let replacementProjectToken: string | null | undefined;
+let replacementSession: number | undefined;
 
-function beginReplacement(slotId: string, projectId: string | null | undefined): number {
-  if (replacementProjectToken !== projectId) {
+function beginReplacement(slotId: string, session: number): number {
+  if (replacementSession !== session) {
     replacementEpochBySlot.clear();
-    replacementProjectToken = projectId;
+    replacementSession = session;
   }
   const epoch = (replacementEpochBySlot.get(slotId) ?? 0) + 1;
   replacementEpochBySlot.set(slotId, epoch);
@@ -91,7 +92,7 @@ export interface CollageSlice {
     template: CollageTemplate,
     options?: CommitCollageLayoutOptions,
   ) => CommitCollageLayoutResult;
-  setSlotImage: (slotId: string, src: string) => Promise<void>;
+  setSlotImage: (slotId: string, src: string, canCommit?: () => boolean) => Promise<boolean>;
   updateSlot: (slotId: string, patch: Partial<CanvasSlot>) => void;
   updateSlotsBatch: (slotIds: string[], patch: Partial<CanvasSlot>) => void;
   /**
@@ -124,7 +125,7 @@ export interface CollageSlice {
     isActive?: () => boolean,
     /** Preserve edits made to a target while a drop measures replacement images. */
     preserveSlotEdits?: boolean,
-  ) => Promise<void>;
+  ) => Promise<number>;
   moveSlotContentsBatch: (assignments: { slotId: string; sourceSlotId: string }[]) => void;
   /** Reusable image pool, persisted separately from the unplaced overflow. */
   autofillImages: string[];
@@ -642,6 +643,10 @@ function getManualMaxMargin(
   return Math.max(0, maxMargin);
 }
 
+function getCollageSpacingDpi(state: CollageCross): number {
+  return getEffectiveDpi(state.canvasWidth, state.canvasHeight, state.printSettings?.dpi || 300);
+}
+
 /**
  * أقصى هامش مسموح به للتخطيط الفيزيائي (بالبكسل الكانفسي): يمنع الهامش من ابتلاع
  * الورقة — الذي كان يولّد خلايا سالبة عبر `computeDynamicCollageCells` — ويمنع
@@ -651,8 +656,7 @@ function getManualMaxMargin(
 function getPhysicalMaxMargin(state: CollageCross): number | null {
   const template = state.collageTemplate;
   if (!template?.physicalLayout) return null;
-  const storedDpi = state.printSettings?.dpi || 300;
-  const dpi = getEffectiveDpi(state.canvasWidth, state.canvasHeight, storedDpi);
+  const dpi = getCollageSpacingDpi(state);
   const paperWmm = pxToMm(state.canvasWidth, dpi);
   const paperHmm = pxToMm(state.canvasHeight, dpi);
   // نفس تحويل الفجوة الصريحة في computeDynamicCollageCells — الصفر يبقى صفراً
@@ -660,6 +664,58 @@ function getPhysicalMaxMargin(state: CollageCross): number | null {
   const gapMM = pxToMm(Math.max(0, state.collageGap), dpi);
   const maxMarginMM = getPhysicalMaxMarginMM(template, paperWmm, paperHmm, gapMM, 1);
   return maxMarginMM == null ? null : mmToPx(maxMarginMM, dpi);
+}
+
+function clampCollageGap(state: CollageCross, gap: number): number {
+  const nonnegativeGap = Math.max(0, gap);
+  if (state.mode !== 'collage' || state.collageTemplate?.physicalLayout || !state.slots?.length) {
+    return nonnegativeGap;
+  }
+  const minSlotPx = Math.max(1, mmToPx(1, getCollageSpacingDpi(state)));
+  const maxGap = getManualMaxGap(
+    state.slots,
+    state.canvasWidth,
+    state.canvasHeight,
+    state.collageMargin,
+    minSlotPx,
+  );
+  return Math.min(nonnegativeGap, maxGap);
+}
+
+function clampCollageMargin(state: CollageCross, margin: number): number {
+  const nonnegativeMargin = Math.max(0, margin);
+  if (state.mode !== 'collage') return nonnegativeMargin;
+  if (state.collageTemplate?.physicalLayout) {
+    const maxMargin = getPhysicalMaxMargin(state);
+    return maxMargin == null ? nonnegativeMargin : Math.min(nonnegativeMargin, maxMargin);
+  }
+  if (!state.slots?.length) return nonnegativeMargin;
+  const minSlotPx = Math.max(1, mmToPx(1, getCollageSpacingDpi(state)));
+  const maxMargin = getManualMaxMargin(
+    state.slots,
+    state.canvasWidth,
+    state.canvasHeight,
+    state.collageGap,
+    minSlotPx,
+  );
+  return Math.min(nonnegativeMargin, maxMargin);
+}
+
+function remapPhysicalCollageSpacing(
+  state: CollageCross,
+  gap: number,
+  margin: number,
+): CanvasSlot[] | undefined {
+  if (state.mode !== 'collage' || !state.collageTemplate?.physicalLayout) return;
+  const cells = computeDynamicCollageCells(
+    state.collageTemplate,
+    state.canvasWidth,
+    state.canvasHeight,
+    getCollageSpacingDpi(state),
+    gap,
+    margin,
+  );
+  return cells ? remapSlotsToCells(state.slots || [], cells) : undefined;
 }
 
 export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice> = (set, get) => ({
@@ -939,11 +995,13 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
     return { preserved, remaining: overflowImages.length };
   },
 
-  setSlotImage: async (slotId, src) => {
+  setSlotImage: async (slotId, src, canCommit) => {
+    if (canCommit?.() === false) return false;
     const previous = get().slots.find((slot) => slot.id === slotId);
-    if (!previous || previous.imageSrc === src) return;
-    const projectId = get().projectId;
-    const epoch = beginReplacement(slotId, projectId);
+    if (!previous || !src || previous.imageSrc === src) return false;
+    const session = getDocumentSession();
+    const mode = get().mode;
+    const epoch = beginReplacement(slotId, session);
     let resetCrop = false;
     if (previous.imageSrc) {
       const [previousAspect, nextAspect] = await Promise.all([
@@ -955,8 +1013,15 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
         Number.isFinite(nextAspect) &&
         Math.abs(previousAspect - nextAspect) > 0.001;
     }
-    if (get().projectId !== projectId || replacementEpochBySlot.get(slotId) !== epoch) return;
-    if (get().slots.find((slot) => slot.id === slotId)?.imageSrc !== previous.imageSrc) return;
+    if (
+      canCommit?.() === false ||
+      getDocumentSession() !== session ||
+      get().mode !== mode ||
+      replacementEpochBySlot.get(slotId) !== epoch
+    )
+      return false;
+    const current = get().slots.find((slot) => slot.id === slotId);
+    if (!current || current.imageSrc !== previous.imageSrc) return false;
     set((state) => ({
       slots: state.slots.map((slot) =>
         slot.id === slotId
@@ -975,6 +1040,7 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
       lastEditedImage: src,
     }));
     get().pushHistory();
+    return true;
   },
 
   setSlotImagesBatch: async (
@@ -984,8 +1050,8 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
     isActive,
     preserveSlotEdits = false,
   ) => {
-    if (isActive && !isActive()) return;
-    if (assignments.length === 0 && !pendingImages?.length) return;
+    if (isActive && !isActive()) return 0;
+    if (assignments.length === 0 && !pendingImages?.length) return 0;
     const stateAtStart = get();
     const previousBySlot = new Map(
       stateAtStart.slots
@@ -995,11 +1061,11 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
     const applicableAssignments = assignments.filter((assignment) =>
       previousBySlot.has(assignment.slotId),
     );
-    if (applicableAssignments.length === 0 && pendingImages === undefined) return;
+    if (applicableAssignments.length === 0 && pendingImages === undefined) return 0;
     const epochs = new Map<string, number>();
-    const projectId = stateAtStart.projectId;
+    const session = getDocumentSession();
     for (const assignment of applicableAssignments) {
-      const epoch = beginReplacement(assignment.slotId, projectId);
+      const epoch = beginReplacement(assignment.slotId, session);
       epochs.set(assignment.slotId, epoch);
     }
     const resetIds = new Set<string>();
@@ -1023,17 +1089,19 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
       ];
     });
     if (aspectChecks.length > 0) await Promise.all(aspectChecks);
-    if (isActive && !isActive()) return;
-    if (get().projectId !== projectId || get().history[0] !== stateAtStart.history[0]) return;
-    const currentById = new Map(get().slots.map((slot) => [slot.id, slot] as const));
+    if (isActive && !isActive()) return 0;
+    const live = get();
+    if (getDocumentSession() !== session || live.mode !== stateAtStart.mode) return 0;
+    const currentById = new Map(live.slots.map((slot) => [slot.id, slot] as const));
     const validAssignments = applicableAssignments.filter((assignment) => {
       const previous = previousBySlot.get(assignment.slotId);
+      const current = currentById.get(assignment.slotId);
       return (
         previous &&
-        get().projectId === projectId &&
+        current &&
         replacementEpochBySlot.get(assignment.slotId) === epochs.get(assignment.slotId) &&
-        (!preserveSlotEdits || currentById.get(assignment.slotId) === previous) &&
-        currentById.get(assignment.slotId)?.imageSrc === previous.imageSrc
+        (!preserveSlotEdits || current === previous) &&
+        current.imageSrc === previous.imageSrc
       );
     });
     // An import owns its overflow too. Keep any no-longer-applicable occurrences
@@ -1046,7 +1114,7 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
             ...assignments.filter((assignment) => !valid.has(assignment)).map(({ src }) => src),
             ...pendingImages,
           ];
-    if (validAssignments.length === 0 && remaining.length === 0) return;
+    if (validAssignments.length === 0 && remaining.length === 0) return 0;
     const srcBySlot = new Map(
       validAssignments.map((assignment) => [assignment.slotId, assignment.src]),
     );
@@ -1075,6 +1143,7 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
           : state.collagePendingImages,
     }));
     get().pushHistory();
+    return srcBySlot.size;
   },
 
   moveSlotContentsBatch: (assignments) => {
@@ -1449,45 +1518,11 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
   },
 
   setCollageGap: (gap) => {
-    set((s) => {
-      let adjustedSlots = s.slots || [];
-      const collageTemplate = s.collageTemplate;
-      const mode = s.mode;
-      let effectiveGap = Math.max(0, gap);
-
-      if (mode === 'collage') {
-        const storedDpi = s.printSettings?.dpi || 300;
-        const dpi = getEffectiveDpi(s.canvasWidth, s.canvasHeight, storedDpi);
-
-        if (collageTemplate && collageTemplate.physicalLayout) {
-          const dynamicCells = computeDynamicCollageCells(
-            collageTemplate,
-            s.canvasWidth,
-            s.canvasHeight,
-            dpi,
-            gap,
-            s.collageMargin,
-          );
-          if (dynamicCells) {
-            adjustedSlots = remapSlotsToCells(s.slots || [], dynamicCells);
-          }
-        } else if (s.slots?.length > 0) {
-          const minSlotPx = Math.max(1, mmToPx(1, dpi));
-          const maxGap = getManualMaxGap(
-            s.slots,
-            s.canvasWidth,
-            s.canvasHeight,
-            s.collageMargin,
-            minSlotPx,
-          );
-          effectiveGap = Math.min(effectiveGap, maxGap);
-        }
-      }
-      return {
-        collageGap: effectiveGap,
-        slots: adjustedSlots,
-      };
-    });
+    set((s) => ({
+      collageGap: clampCollageGap(s, gap),
+      // مرّر الفجوة المطلوبة للجيومترية الفيزيائية كما هي؛ الحصر يخص القيمة المخزنة.
+      slots: remapPhysicalCollageSpacing(s, gap, s.collageMargin) || s.slots || [],
+    }));
     // الدفع عبر onCommit من الواجهة — لا pushHistory هنا (إصلاح Bug#2)
   },
 
@@ -1495,107 +1530,24 @@ export const createCollageSlice: StateCreator<CollageCross, [], [], CollageSlice
   // الخلايا (O(خلايا×خانات) + مصفوفة slots جديدة كل إطار تسقط طبقة الكولاج).
   // التثبيت الحسابي يتم مرة واحدة في commitCollageSpacing عند الإفلات.
   previewCollageGap: (gap) => {
-    const s = get();
-    let effectiveGap = Math.max(0, gap);
-    if (s.mode === 'collage' && !s.collageTemplate?.physicalLayout && s.slots?.length > 0) {
-      const storedDpi = s.printSettings?.dpi || 300;
-      const dpi = getEffectiveDpi(s.canvasWidth, s.canvasHeight, storedDpi);
-      const minSlotPx = Math.max(1, mmToPx(1, dpi));
-      const maxGap = getManualMaxGap(
-        s.slots,
-        s.canvasWidth,
-        s.canvasHeight,
-        s.collageMargin,
-        minSlotPx,
-      );
-      effectiveGap = Math.min(effectiveGap, maxGap);
-    }
-    set({ collageGap: effectiveGap });
+    set({ collageGap: clampCollageGap(get(), gap) });
   },
   previewCollageMargin: (margin) => {
-    const s = get();
-    let effectiveMargin = Math.max(0, margin);
-    if (s.mode === 'collage') {
-      if (s.collageTemplate?.physicalLayout) {
-        // التخطيط الفيزيائي أيضاً: الهامش لا يجوز أن يبتلع الورقة فيولّد خلايا سالبة
-        const maxMargin = getPhysicalMaxMargin(s);
-        if (maxMargin != null) effectiveMargin = Math.min(effectiveMargin, maxMargin);
-      } else if (s.slots?.length > 0) {
-        const storedDpi = s.printSettings?.dpi || 300;
-        const dpi = getEffectiveDpi(s.canvasWidth, s.canvasHeight, storedDpi);
-        const minSlotPx = Math.max(1, mmToPx(1, dpi));
-        const maxMargin = getManualMaxMargin(
-          s.slots,
-          s.canvasWidth,
-          s.canvasHeight,
-          s.collageGap,
-          minSlotPx,
-        );
-        effectiveMargin = Math.min(effectiveMargin, maxMargin);
-      }
-    }
-    set({ collageMargin: effectiveMargin });
+    set({ collageMargin: clampCollageMargin(get(), margin) });
   },
   commitCollageSpacing: () => {
     const s = get();
-    if (s.mode !== 'collage' || !s.collageTemplate?.physicalLayout) return;
-    const storedDpi = s.printSettings?.dpi || 300;
-    const dpi = getEffectiveDpi(s.canvasWidth, s.canvasHeight, storedDpi);
-    const dynamicCells = computeDynamicCollageCells(
-      s.collageTemplate,
-      s.canvasWidth,
-      s.canvasHeight,
-      dpi,
-      s.collageGap,
-      s.collageMargin,
-    );
-    if (dynamicCells) {
-      set({ slots: remapSlotsToCells(s.slots || [], dynamicCells) });
-    }
+    const slots = remapPhysicalCollageSpacing(s, s.collageGap, s.collageMargin);
+    if (slots) set({ slots });
   },
 
   setCollageMargin: (margin) => {
     set((s) => {
-      let adjustedSlots = s.slots || [];
-      const collageTemplate = s.collageTemplate;
-      const mode = s.mode;
-      let effectiveMargin = Math.max(0, margin);
-
-      if (mode === 'collage') {
-        const storedDpi = s.printSettings?.dpi || 300;
-        const dpi = getEffectiveDpi(s.canvasWidth, s.canvasHeight, storedDpi);
-
-        if (collageTemplate && collageTemplate.physicalLayout) {
-          // قيّد الهامش أولاً ثم أعد بناء الخلايا منه — حتى تطابق الخلايا المخزنة
-          // القيمة المخزنة ولا تُكتب خلايا سالبة في سجل التراجع.
-          const maxMargin = getPhysicalMaxMargin(s);
-          if (maxMargin != null) effectiveMargin = Math.min(effectiveMargin, maxMargin);
-          const dynamicCells = computeDynamicCollageCells(
-            collageTemplate,
-            s.canvasWidth,
-            s.canvasHeight,
-            dpi,
-            s.collageGap,
-            effectiveMargin,
-          );
-          if (dynamicCells) {
-            adjustedSlots = remapSlotsToCells(s.slots || [], dynamicCells);
-          }
-        } else if (s.slots?.length > 0) {
-          const minSlotPx = Math.max(1, mmToPx(1, dpi));
-          const maxMargin = getManualMaxMargin(
-            s.slots,
-            s.canvasWidth,
-            s.canvasHeight,
-            s.collageGap,
-            minSlotPx,
-          );
-          effectiveMargin = Math.min(effectiveMargin, maxMargin);
-        }
-      }
+      // أعد بناء الخلايا من الهامش المحصور حتى تطابق الجيومترية القيمة المخزنة.
+      const effectiveMargin = clampCollageMargin(s, margin);
       return {
         collageMargin: effectiveMargin,
-        slots: adjustedSlots,
+        slots: remapPhysicalCollageSpacing(s, s.collageGap, effectiveMargin) || s.slots || [],
       };
     });
     // الدفع عبر onCommit من الواجهة — لا pushHistory هنا (إصلاح Bug#2)

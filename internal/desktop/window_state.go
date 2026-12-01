@@ -18,6 +18,24 @@ type WindowState struct {
 	Max    bool `json:"max"`
 }
 
+// ObserveBounds keeps the last normal rectangle intact during transient window
+// states. The last non-transient maximized bit is retained while minimized or
+// fullscreen, so closing there does not change the next startup state.
+func (s *WindowState) ObserveBounds(bounds ScreenWorkArea, maximised, minimised, fullscreen bool) (maxChanged bool) {
+	if minimised || fullscreen {
+		return false
+	}
+	if !maximised {
+		if !bounds.valid() {
+			return false
+		}
+		s.X, s.Y, s.Width, s.Height = bounds.X, bounds.Y, bounds.W, bounds.H
+	}
+	maxChanged = s.Max != maximised
+	s.Max = maximised
+	return maxChanged
+}
+
 // المقاسات الافتراضية للنافذة — الافتراضي الحالي 1280×800، وما قبله كان
 // يُفتح في الوضع المدمج (أصغر من نقطة انكسار الواجهة 1024).
 const (

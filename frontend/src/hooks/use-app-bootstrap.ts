@@ -1,17 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
 
-import {
-  GetStartupFile,
-  ProcessLocalImageFile,
-  CheckPendingCrashReport,
-  DismissCrashReport,
-} from '@bindings/grido/app';
+import { CheckPendingCrashReport, DismissCrashReport } from '@bindings/grido/app';
 
 import { clearAutoSave } from '@/hooks/use-autosave';
 import { buildCollageInsertPlan } from '@/lib/canvas/collage-insert';
 import { resolveBatchImageAspectRatios } from '@/lib/canvas/image-dimensions';
-import { addImageFromSrc, loadImageAspect } from '@/lib/canvas/load-image';
+import { loadImageAspect } from '@/lib/canvas/load-image';
 import {
   dispatchNativeImageDrop,
   type NativeImageDropPayload,
@@ -26,6 +21,8 @@ import {
   sessionSupersededMessage,
 } from '@/lib/store/slices/license-slice';
 import { toErrorMessage } from '@/lib/wails-error';
+
+import { useFileOpenInbox } from './use-file-open-inbox';
 
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 
@@ -45,13 +42,14 @@ export interface AppBootstrapState {
   handleDismissCrash: () => Promise<void>;
 }
 
-export function useAppBootstrap(): AppBootstrapState {
+export function useAppBootstrap(recoveryReady = true): AppBootstrapState {
   const [initializationStatus, setInitializationStatus] =
     useState<AppInitializationStatus>('checking');
   const [initializationAttempt, setInitializationAttempt] = useState(0);
   const [crashReport, setCrashReport] = useState<CrashReport | null>(null);
   const retryAvailableRef = useRef(false);
   const isInitializing = initializationStatus !== 'ready';
+  useFileOpenInbox(!isInitializing && recoveryReady && crashReport === null);
 
   const checkLicenseStatus = useEditorStore((state) => state.checkLicenseStatus);
   const setAccountModalOpen = useEditorStore((state) => state.setAccountModalOpen);
@@ -137,23 +135,6 @@ export function useAppBootstrap(): AppBootstrapState {
 
       // ملء سجلات استخدام AI من AppData (مع ترحيل localStorage القديم)
       void useEditorStore.getState().hydrateAiUsageLogs();
-      // فحص وجود صورة ممررة عند الإقلاع (مثل النقر بالزر الأيمن "فتح بواسطة" في ويندوز)
-      try {
-        if (typeof GetStartupFile === 'function') {
-          const startupUrl = await GetStartupFile();
-          if (cancelled) return;
-          if (startupUrl) void addImageFromSrc(startupUrl, { setSingleMode: true });
-        }
-      } catch (startupErr) {
-        if (cancelled) return;
-        // تجاهل في بيئة الاختبارات (لا واجهة Wails) — وسجّل في الإنتاج
-        // حتى لا يفشل فتح الملف بالنقر المزدوج بصمت تام.
-        if (typeof GetStartupFile === 'function') {
-          logger.error('Failed to open startup file:', startupErr);
-          toast.error(toErrorMessage(startupErr, 'تعذّر فتح الملف الممرر عند الإقلاع'));
-        }
-      }
-      if (cancelled) return;
       // فحص وجود تقرير انهيار سابق من الرنتايم
       try {
         if (typeof CheckPendingCrashReport === 'function') {
@@ -209,31 +190,15 @@ export function useAppBootstrap(): AppBootstrapState {
   }, []);
 
   // ⚡ الاستماع لأحداث محرك Wails وقت التشغيل (Runtime Events):
-  // 1. فتح ملف عبر سطر الأوامر أو مثيل ثانٍ للتطبيق (file-opened)
-  // 2. السحب والإفلات المباشر للملفات من سطح المكتب (native-file-drop)
-  // 3. استئناف النظام من وضع السكون (app:resume)
+  // السحب والإفلات المباشر للملفات (native-file-drop) واستئناف النظام (app:resume)
   useEffect(() => {
     let mounted = true;
     const activeDropGuards = new Set<() => void>();
-    let unbindFileOpened: (() => void) | undefined;
     let unbindFileDrop: (() => void) | undefined;
     let unbindResume: (() => void) | undefined;
 
     if (typeof EventsOn === 'function') {
       try {
-        unbindFileOpened = EventsOn('file-opened', async (filePath: string) => {
-          if (!filePath) return;
-          try {
-            const src =
-              typeof ProcessLocalImageFile === 'function'
-                ? await ProcessLocalImageFile(filePath)
-                : filePath;
-            if (src) void addImageFromSrc(src, { setSingleMode: true });
-          } catch (err) {
-            logger.error('Failed to open file from Wails event:', err);
-          }
-        });
-
         unbindFileDrop = EventsOn('native-file-drop', async (data: NativeImageDropPayload) => {
           if (!mounted || !data) return;
           let unbindGuard: (() => void) | undefined;
@@ -318,7 +283,6 @@ export function useAppBootstrap(): AppBootstrapState {
       mounted = false;
       for (const unbindGuard of activeDropGuards) unbindGuard();
       activeDropGuards.clear();
-      unbindFileOpened?.();
       unbindFileDrop?.();
       unbindResume?.();
     };

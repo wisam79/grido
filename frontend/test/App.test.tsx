@@ -11,7 +11,7 @@ import {
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { CheckPendingCrashReport, GetStartupFile } from '@bindings/grido/app';
+import { CheckPendingCrashReport, LoadAutoSave, PeekFileOpenRequest } from '@bindings/grido/app';
 
 import App from '../src/App';
 import { TemplatePanel } from '../src/components/editor/panels/template-panel';
@@ -33,6 +33,8 @@ import { GetCustomTemplates } from '../wailsjs/go/main/App';
 vi.mock('@bindings/grido/app', () => ({
   LogFrontendError: vi.fn(() => Promise.resolve()),
   GetStartupFile: vi.fn(() => Promise.resolve('')),
+  PeekFileOpenRequest: vi.fn(() => Promise.resolve(null)),
+  AckFileOpenRequest: vi.fn(() => Promise.resolve(true)),
   ProcessLocalImageFile: vi.fn((p: string) => Promise.resolve(p)),
   CheckPendingCrashReport: vi.fn(() => Promise.resolve(null)),
   DismissCrashReport: vi.fn(() => Promise.resolve()),
@@ -132,8 +134,13 @@ vi.mock('../wailsjs/go/handlers/ProjectHandler', () => ({
 
 // Mock BackupHandler functions
 vi.mock('../wailsjs/go/handlers/BackupHandler', () => ({
-  ExportBackup: vi.fn(() => Promise.resolve('C:/mock/backup.zip')),
+  ExportBackup: vi.fn(() => Promise.resolve('[]')),
+  ExportBackupToPath: vi.fn(() => Promise.resolve('C:/mock/backup.grido-backup')),
+  PickBackupFile: vi.fn(() => Promise.resolve('')),
   ImportBackup: vi.fn(() => Promise.resolve('success')),
+  ImportBackupFromPath: vi.fn(() =>
+    Promise.resolve({ changed: true, currentProjectAffected: false }),
+  ),
   ResetLibrary: vi.fn(() => Promise.resolve('success')),
   Startup: vi.fn(() => Promise.resolve()),
 }));
@@ -819,41 +826,63 @@ describe('Startup splash regressions', () => {
     }
   }, 15000);
 
-  it('waits for startup-file and crash-report reads, with no extra display delay afterward', async () => {
-    const startupFile = deferred<Awaited<ReturnType<typeof GetStartupFile>>>();
+  it('waits for crash and autosave recovery before pulling the file-open inbox', async () => {
+    const recovery = deferred<Awaited<ReturnType<typeof LoadAutoSave>>>();
     const crashReport = deferred<Awaited<ReturnType<typeof CheckPendingCrashReport>>>();
     vi.mocked(GetLicenseStatus).mockResolvedValueOnce(activeProfile);
-    vi.mocked(GetStartupFile).mockReturnValueOnce(
-      startupFile.promise as ReturnType<typeof GetStartupFile>,
+    vi.mocked(LoadAutoSave).mockReturnValueOnce(
+      recovery.promise as ReturnType<typeof LoadAutoSave>,
     );
     vi.mocked(CheckPendingCrashReport).mockReturnValueOnce(
       crashReport.promise as ReturnType<typeof CheckPendingCrashReport>,
     );
-    const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+    const peekCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
     const crashCallsBefore = vi.mocked(CheckPendingCrashReport).mock.calls.length;
     const startedAt = Date.now();
 
     try {
       render(<App />);
       await act(async () => {});
-      expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore + 1);
-      expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore);
-      expectSplashOnly();
-
-      await act(async () => startupFile.resolve(''));
       expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore + 1);
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(peekCallsBefore);
       expectSplashOnly();
 
       await act(async () => crashReport.resolve(null));
       expectEditorReady();
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(peekCallsBefore);
+
+      await act(async () => recovery.resolve(''));
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(peekCallsBefore + 1);
       expect(Date.now()).toBe(startedAt);
     } finally {
       await act(async () => {
-        startupFile.resolve('');
+        recovery.resolve('');
         crashReport.resolve(null);
       });
     }
   }, 15000);
+
+  it('holds file-open requests until the user resolves crash recovery', async () => {
+    vi.mocked(GetLicenseStatus).mockResolvedValueOnce(activeProfile);
+    vi.mocked(CheckPendingCrashReport).mockResolvedValueOnce({
+      timestamp: '',
+      app_version: '',
+      os: 'windows',
+      arch: 'amd64',
+      error: 'previous exit',
+      stack_trace: '',
+      has_autosave: true,
+    });
+    const peekCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
+    const view = renderHook(() => useAppBootstrap());
+    await act(async () => {});
+    expect(view.result.current.crashReport).not.toBeNull();
+    expect(view.result.current.isInitializing).toBe(false);
+    expect(PeekFileOpenRequest).toHaveBeenCalledTimes(peekCallsBefore);
+
+    await act(() => view.result.current.handleRecoverCrash());
+    expect(PeekFileOpenRequest).toHaveBeenCalledTimes(peekCallsBefore + 1);
+  });
 
   it('keeps a slow license check behind the splash even with a previously active user', async () => {
     const license = deferred<Awaited<ReturnType<typeof GetLicenseStatus>>>();
@@ -861,7 +890,7 @@ describe('Startup splash regressions', () => {
       license.promise as ReturnType<typeof GetLicenseStatus>,
     );
     const licenseCallsBefore = vi.mocked(GetLicenseStatus).mock.calls.length;
-    const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+    const startupCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
     useEditorStore.setState({ user: activeProfile });
 
     try {
@@ -876,7 +905,7 @@ describe('Startup splash regressions', () => {
       expectSplashOnly('التهيئة تستغرق وقتًا أطول. يرجى الانتظار.');
       expect(useEditorStore.getState().accountModalOpen).toBe(false);
       expect(GetLicenseStatus).toHaveBeenCalledTimes(licenseCallsBefore + 1);
-      expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore);
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore);
 
       // A resolved native result may be its validated offline fallback, not only an online fetch.
       await act(async () => license.resolve(activeProfile));
@@ -893,7 +922,7 @@ describe('Startup splash regressions', () => {
       .mockRejectedValueOnce(new Error('IPC temporarily unavailable'))
       .mockReturnValueOnce(retry.promise as ReturnType<typeof GetLicenseStatus>);
     const licenseCallsBefore = vi.mocked(GetLicenseStatus).mock.calls.length;
-    const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+    const startupCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
     const crashCallsBefore = vi.mocked(CheckPendingCrashReport).mock.calls.length;
     useEditorStore.setState({ user: activeProfile });
 
@@ -903,7 +932,7 @@ describe('Startup splash regressions', () => {
       const splash = expectSplashOnly('تعذّر التحقق من الجلسة. أعد المحاولة.');
       const logo = splash.querySelector('svg[viewBox="0 0 1000 1000"]');
       expect(useEditorStore.getState().accountModalOpen).toBe(false);
-      expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore);
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore);
       expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore);
       await act(async () => vi.advanceTimersByTimeAsync(5000));
       expectSplashOnly('تعذّر التحقق من الجلسة. أعد المحاولة.');
@@ -920,7 +949,7 @@ describe('Startup splash regressions', () => {
       expect(splash.querySelector('svg[viewBox="0 0 1000 1000"]')).toBe(logo);
       await act(async () => retry.resolve(activeProfile));
       expectEditorReady();
-      expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore + 1);
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore + 1);
       expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore + 1);
     } finally {
       await act(async () => retry.resolve(activeProfile));
@@ -952,7 +981,7 @@ describe('Startup splash regressions', () => {
     vi.mocked(GetLicenseStatus).mockReturnValueOnce(
       license.promise as ReturnType<typeof GetLicenseStatus>,
     );
-    const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+    const startupCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
     const crashCallsBefore = vi.mocked(CheckPendingCrashReport).mock.calls.length;
     const timersBefore = vi.getTimerCount();
     const view = renderHook(() => useAppBootstrap());
@@ -960,7 +989,7 @@ describe('Startup splash regressions', () => {
     expect(vi.getTimerCount()).toBe(timersBefore);
 
     await act(async () => license.resolve(null));
-    expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore);
+    expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore);
     expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore);
     expect(useEditorStore.getState().accountModalOpen).toBe(false);
   });
@@ -971,7 +1000,7 @@ describe('Startup splash regressions', () => {
       license.promise as ReturnType<typeof GetLicenseStatus>,
     );
     const licenseCallsBefore = vi.mocked(GetLicenseStatus).mock.calls.length;
-    const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+    const startupCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
     const crashCallsBefore = vi.mocked(CheckPendingCrashReport).mock.calls.length;
     const view = renderHook(() => useAppBootstrap(), {
       wrapper: ({ children }) => <React.StrictMode>{children}</React.StrictMode>,
@@ -984,7 +1013,7 @@ describe('Startup splash regressions', () => {
       expect(view.result.current.initializationStatus).toBe('slow');
       await act(async () => license.resolve(activeProfile));
       expect(view.result.current.isInitializing).toBe(false);
-      expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore + 1);
+      expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore + 1);
       expect(CheckPendingCrashReport).toHaveBeenCalledTimes(crashCallsBefore + 1);
     } finally {
       view.unmount();
@@ -1002,7 +1031,7 @@ describe('Startup splash regressions', () => {
         .mockReturnValueOnce(currentLicense.promise as ReturnType<typeof GetLicenseStatus>);
       vi.mocked(LoginAccount).mockResolvedValueOnce(activeProfile);
       const licenseCallsBefore = vi.mocked(GetLicenseStatus).mock.calls.length;
-      const startupCallsBefore = vi.mocked(GetStartupFile).mock.calls.length;
+      const startupCallsBefore = vi.mocked(PeekFileOpenRequest).mock.calls.length;
       const view = renderHook(() => useAppBootstrap());
 
       try {
@@ -1019,11 +1048,11 @@ describe('Startup splash regressions', () => {
         });
         expect(view.result.current.isInitializing).toBe(true);
         expect(GetLicenseStatus).toHaveBeenCalledTimes(licenseCallsBefore + 2);
-        expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore);
+        expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore);
         expect(useEditorStore.getState().accountModalOpen).toBe(false);
         await act(async () => currentLicense.resolve(activeProfile));
         expect(view.result.current.isInitializing).toBe(false);
-        expect(GetStartupFile).toHaveBeenCalledTimes(startupCallsBefore + 1);
+        expect(PeekFileOpenRequest).toHaveBeenCalledTimes(startupCallsBefore + 1);
       } finally {
         view.unmount();
         await act(async () => {

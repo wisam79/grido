@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, Suspense, lazy } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -30,6 +30,7 @@ export interface ContextMenuTarget {
 export interface ContextMenuCropTarget {
   imageSrc: string;
   originalImageSrc?: string;
+  cancel?: () => void;
   onSave: (
     croppedB64: string,
     dims?: { width: number; height: number },
@@ -47,16 +48,8 @@ export function ContextMenu({ position, target, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const focusIndexRef = React.useRef(-1);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
-  const isMountedRef = useRef(true);
   const { zoomScale } = useUiZoom();
   const safeZoom = zoomScale > 0 ? zoomScale : 1;
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
 
   const { updateSlot, updateElement, pushHistory } = useEditorStore(
     useShallow((state) => ({
@@ -83,6 +76,7 @@ export function ContextMenu({ position, target, onClose }: ContextMenuProps) {
   );
 
   const [cropTarget, setCropTarget] = useState<ContextMenuCropTarget | null>(null);
+  useLayoutEffect(() => () => cropTarget?.cancel?.(), [cropTarget]);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -264,20 +258,14 @@ export function ContextMenu({ position, target, onClose }: ContextMenuProps) {
             open={!!cropTarget}
             onOpenChange={(op) => {
               if (!op) {
+                cropTarget.cancel?.();
                 setCropTarget(null);
                 onClose();
               }
             }}
             imageSrc={cropTarget.imageSrc}
             originalImageSrc={cropTarget.originalImageSrc}
-            onCropSave={async (croppedB64, dims, isActive) => {
-              const committed = await cropTarget.onSave(croppedB64, dims, isActive);
-              if (committed !== false && isMountedRef.current) {
-                setCropTarget(null);
-                onClose();
-              }
-              return committed;
-            }}
+            onCropSave={cropTarget.onSave}
           />
         </Suspense>
       )}
