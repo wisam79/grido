@@ -10,6 +10,7 @@
  *   • المفتاح: بذرة 32 بايتاً أو مفتاح خاص كامل 64 بايتاً، كلاهما base64.
  *
  * الاستخدام:
+ *   node scripts/sign-update.mjs --keygen
  *   UPDATER_SIGNING_KEY=<base64> node scripts/sign-update.mjs
  *   node scripts/sign-update.mjs --key-file ./updater.key --checksums bin/grido-checksums.txt
  *   node scripts/sign-update.mjs --key <base64> --out bin/grido-checksums.txt.sig --public-key <base64>
@@ -17,7 +18,14 @@
  * ملاحظة أمنية (ثابت No Shared Secrets): المفتاح الخاص لا يُكتب في أي ملف
  * مستودَع ولا يُمرَّر عبر وسائط سطر الأوامر في CI — يقرأ من البيئة/الأسرار فقط.
  */
-import { createHash, createPrivateKey, sign as edSign, verify as edVerify, createPublicKey } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign as edSign,
+  verify as edVerify,
+} from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +51,11 @@ const KEY_FILE = valueOf('--key-file', null);
 const KEY_ARG = valueOf('--key', null);
 const PUBLIC_KEY = valueOf('--public-key', null);
 const SKIP_FILE_VERIFY = has('--no-verify-file');
+const KEYGEN_MODE = has('--keygen');
+const KEYGEN_JSON = has('--json');
+
+// بادئة SPKI لمفتاح Ed25519 العام (12 بايتاً قبل الـ 32 بايتاً الخام)
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 const abs = (rel) => (rel.match(/^[a-zA-Z]:[\\/]/) || rel.startsWith('/') ? rel : join(ROOT, rel));
 
@@ -160,7 +173,72 @@ function atomicWrite(path, contents) {
   renameSync(tmp, path);
 }
 
+/**
+ * يولّد زوج مفاتيح Ed25519 متوافقاً 100% مع internal/service/updater.go
+ * (بذرة 32 بايتاً base64 للسرّ UPDATER_SIGNING_KEY + مفتاح عام 32 بايتاً base64
+ * للمتغير UPDATER_PUBLIC_KEY) مع تحقق ذاتي فوري قبل الطباعة، ودون كتابة على القرص.
+ */
+function runKeygen() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pkcs8 = privateKey.export({ format: 'der', type: 'pkcs8' });
+  const spki = publicKey.export({ format: 'der', type: 'spki' });
+
+  const seed = pkcs8.subarray(pkcs8.length - ED25519_SEED_LEN);
+  const pubRaw = spki.subarray(spki.length - ED25519_SEED_LEN);
+  if (seed.length !== ED25519_SEED_LEN || pubRaw.length !== ED25519_SEED_LEN) {
+    fail('فشل استخراج بايتات مفتاح Ed25519 الخام');
+  }
+
+  // تحقق ذاتي: إعادة بناء المفتاحين من الصيغة المطبوعة وتوقيع/فحص بصمة تجريبية 32 بايتاً
+  const probeDigest = createHash('sha256').update('grido-updater-keygen-probe').digest();
+  const rebuiltPriv = createPrivateKey({
+    key: Buffer.concat([ED25519_PKCS8_PREFIX, seed]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const rebuiltPub = createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, pubRaw]),
+    format: 'der',
+    type: 'spki',
+  });
+  const probeSig = edSign(null, probeDigest, rebuiltPriv);
+  if (!edVerify(null, probeDigest, rebuiltPub, probeSig)) {
+    fail('فشل التحقق الذاتي لزوج مفاتيح Ed25519 المولَّد');
+  }
+
+  const signingKeyB64 = seed.toString('base64');
+  const publicKeyB64 = pubRaw.toString('base64');
+
+  if (KEYGEN_JSON) {
+    console.log(
+      JSON.stringify({
+        UPDATER_SIGNING_KEY: signingKeyB64,
+        UPDATER_PUBLIC_KEY: publicKeyB64,
+      }),
+    );
+    return;
+  }
+
+  console.log('🔐 تم توليد زوج مفاتيح Ed25519 لمحدّث Grido Studio (اجتاز التحقق الذاتي):');
+  console.log('');
+  console.log(`UPDATER_PUBLIC_KEY (متغيّر مستودع عام — يُحقن في الثنائي):`);
+  console.log(`  ${publicKeyB64}`);
+  console.log('');
+  console.log(`UPDATER_SIGNING_KEY (سرّ GitHub Actions فقط — لا تحفظه في المستودع):`);
+  console.log(`  ${signingKeyB64}`);
+  console.log('');
+  console.log('لضبطهما في المستودع عبر GitHub CLI:');
+  console.log(`  gh variable set UPDATER_PUBLIC_KEY --body "${publicKeyB64}"`);
+  console.log('  # ثم عيّن UPDATER_SIGNING_KEY عبر stdin كي لا يبقى في سجل الأوامر:');
+  console.log('  # echo "<UPDATER_SIGNING_KEY>" | gh secret set UPDATER_SIGNING_KEY');
+}
+
 function main() {
+  if (KEYGEN_MODE) {
+    runKeygen();
+    return;
+  }
+
   const checksumsPath = abs(CHECKSUMS);
   if (!existsSync(checksumsPath)) fail(`ملف البصمات غير موجود: ${CHECKSUMS}`);
   const content = readFileSync(checksumsPath, 'utf8');
@@ -182,7 +260,7 @@ function main() {
   if (PUBLIC_KEY) {
     const pubRaw = decodeBase64Flexible(PUBLIC_KEY);
     if (pubRaw.length !== 32) fail('--public-key يجب أن يكون 32 بايتاً بترميز base64');
-    const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pubRaw]);
+    const spki = Buffer.concat([ED25519_SPKI_PREFIX, pubRaw]);
     const ok = edVerify(null, digest, createPublicKey({ key: spki, format: 'der', type: 'spki' }), signature);
     if (!ok) fail('فشل التحقق الذاتي: التوقيع لا يطابق --public-key (مفتاح عام خاطئ؟)');
     console.log('✅ تحقق ذاتي ناجح مقابل المفتاح العام الممرَّر.');

@@ -14,7 +14,9 @@ import {
   Sparkle,
   DownloadSimple,
   ArrowLeft,
+  ArrowsClockwise,
   CheckCircle,
+  ShieldCheck,
   WarningCircle,
   Globe,
   Tag,
@@ -189,6 +191,9 @@ export function UpdateNotifier() {
     }
   };
 
+  const hasSha256 = Boolean(updateInfo.sha256 && updateInfo.sha256.trim().length > 0);
+  const hasSignature = Boolean(updateInfo.signature && updateInfo.signature.trim().length > 0);
+
   return (
     <Dialog
       open={isOpen && (!accountModalOpen || isManualOpen)}
@@ -199,7 +204,8 @@ export function UpdateNotifier() {
     >
       <DialogContent
         showCloseButton={false}
-        className="max-w-md bg-card border border-border/80 dark:border-white/10 shadow-fluent-16 rounded-xl p-5 fluent-acrylic fluent-specular font-cairo"
+        aria-describedby={undefined}
+        className="max-w-md bg-card border border-border/80 shadow-fluent-16 rounded-xl p-5 fluent-acrylic fluent-specular font-cairo"
         dir="rtl"
       >
         {/* الهيدر مع شارة التحديث الفاخرة وزر الإغلاق في شريط العنوان */}
@@ -231,11 +237,31 @@ export function UpdateNotifier() {
             <div className="flex flex-col items-end gap-0.5">
               <span className="text-micro text-muted-foreground font-bold">الإصدار الأحدث</span>
               <span className="font-mono text-xs text-primary-foreground font-bold bg-primary-action px-2.5 py-0.5 rounded-md shadow-xs shadow-primary/30 flex items-center gap-1">
-                <Sparkle className="w-3 h-3" weight="fill" />
+                <Sparkle className="w-3 h-3" weight="fill" aria-hidden="true" />
                 {updateInfo.latest_version}
               </span>
             </div>
           </div>
+
+          {(hasSha256 || hasSignature) && !isDownloading && (
+            <div
+              data-testid="update-security-badge"
+              className="flex items-center gap-1.5 text-micro text-muted-foreground px-1"
+            >
+              <ShieldCheck
+                className="w-3.5 h-3.5 text-success shrink-0"
+                weight="duotone"
+                aria-hidden="true"
+              />
+              <span>
+                {hasSha256 && hasSignature
+                  ? 'التحقق الأمني: بصمة SHA-256 + توقيع Ed25519'
+                  : hasSha256
+                    ? 'التحقق الأمني: بصمة SHA-256'
+                    : 'التحقق الأمني: توقيع Ed25519'}
+              </span>
+            </div>
+          )}
 
           {/* 2. ملاحظات الإصدار المنسقة */}
           {updateInfo.release_notes && !isDownloading && (
@@ -252,7 +278,7 @@ export function UpdateNotifier() {
 
           {/* 3. شريط تقدم التحميل التفاعلي */}
           {isDownloading && (
-            <div className="p-3.5 rounded-md bg-muted/40 dark:bg-white/5 border border-border/70 space-y-2.5 animate-in fade-in duration-200">
+            <div className="p-3.5 rounded-md bg-muted/40 border border-border/70 space-y-2.5 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-100 motion-reduce:transition-none">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="text-foreground flex items-center gap-2">
                   <Spinner className="w-3.5 h-3.5 text-primary shrink-0" size={14} />
@@ -278,8 +304,11 @@ export function UpdateNotifier() {
 
           {/* 4. رسالة الخطأ في حال الفشل مع زر التحميل اليدوي */}
           {error && (
-            <div className="p-3 text-xs text-destructive bg-destructive/10 rounded-md border border-destructive/20 font-medium flex items-start gap-2">
-              <WarningCircle className="w-4 h-4 shrink-0 mt-0.5" weight="fill" />
+            <div
+              role="alert"
+              className="p-3 text-xs text-destructive bg-destructive/10 rounded-md border border-destructive/20 font-medium flex items-start gap-2"
+            >
+              <WarningCircle className="w-4 h-4 shrink-0 mt-0.5" weight="fill" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
@@ -294,25 +323,35 @@ export function UpdateNotifier() {
                   onClick={handleStartUpdate}
                   className="flex-1 h-9 text-xs font-bold gap-2 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm fluent-hover-lift cursor-pointer"
                 >
-                  <DownloadSimple className="w-4 h-4" weight="bold" />
+                  <DownloadSimple className="w-4 h-4" weight="bold" aria-hidden="true" />
                   تثبيت التحديث
                 </Button>
               ) : (
-                <Button
-                  onClick={() => {
-                    const url = 'https://grido.cloud-ip.cc';
-                    if (typeof BrowserOpenURL === 'function') {
-                      BrowserOpenURL(url);
-                    } else {
-                      // noopener/noreferrer: لا يُمنح الموقع المفتوح مرجع نافذة التطبيق
-                      window.open(url, '_blank', 'noopener,noreferrer');
-                    }
-                  }}
-                  className="flex-1 h-9 text-xs font-bold gap-2 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm cursor-pointer"
-                >
-                  <Globe className="w-4 h-4" weight="bold" />
-                  تحميل من الموقع
-                </Button>
+                <>
+                  <Button
+                    onClick={handleStartUpdate}
+                    className="flex-1 h-9 text-xs font-bold gap-1.5 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm cursor-pointer"
+                  >
+                    <ArrowsClockwise className="w-4 h-4" weight="bold" aria-hidden="true" />
+                    إعادة المحاولة
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const url = 'https://grido.cloud-ip.cc';
+                      if (typeof BrowserOpenURL === 'function') {
+                        BrowserOpenURL(url);
+                      } else {
+                        // noopener/noreferrer: لا يُمنح الموقع المفتوح مرجع نافذة التطبيق
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                      }
+                    }}
+                    className="h-9 px-3 text-xs font-semibold gap-1.5 rounded-md hover:bg-muted/80 cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4" weight="bold" aria-hidden="true" />
+                    الموقع
+                  </Button>
+                </>
               )}
               <Button
                 variant="outline"

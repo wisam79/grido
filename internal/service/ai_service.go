@@ -760,12 +760,18 @@ func (s *AIService) enhanceImageWithAI(ctx context.Context, base64Image string, 
 	client := aiEnhanceClient
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("انتهت مهلة انتظار خادم الذكاء الاصطناعي (180 ثانية). تحقّق من حصتك اليومية قبل إعادة المحاولة: %w", err)
+		}
 		return "", fmt.Errorf("خطأ في الاتصال بخادم الذكاء الاصطناعي: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := readAIResponse(ctx, resp)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("انتهت مهلة قراءة نتيجة خادم الذكاء الاصطناعي (180 ثانية). تحقّق من حصتك اليومية قبل إعادة المحاولة: %w", err)
+		}
 		return "", fmt.Errorf("فشل قراءة الرد من الخادم: %w", err)
 	}
 
@@ -784,8 +790,17 @@ func (s *AIService) enhanceImageWithAI(ctx context.Context, base64Image string, 
 		if strings.Contains(bodyStr, "disabled") || strings.Contains(bodyStr, "workspace") {
 			return "", fmt.Errorf("خادم الذكاء الاصطناعي غير نشط حالياً على Modal (Workspace disabled). يرجى إعادة تفعيل الحساب أو إعادة النشر بـ modal deploy")
 		}
-		if resp.StatusCode == http.StatusNotFound {
+		switch resp.StatusCode {
+		case http.StatusNotFound:
 			return "", fmt.Errorf("تعذر العثور على نقطة النهاية لمعالجة الذكاء الاصطناعي (404 Not Found). يرجى التأكد من تشغيل خادم Modal")
+		case http.StatusConflict:
+			return "", fmt.Errorf("يوجد طلب ترميم مطابق قيد المعالجة بالفعل (409). يرجى الانتظار قليلاً")
+		case http.StatusRequestEntityTooLarge:
+			return "", fmt.Errorf("حجم أو أبعاد الصورة يتجاوز الحد المسموح به للترميم السحابي (413)")
+		case http.StatusTooManyRequests:
+			return "", fmt.Errorf("تم تجاوز حد الطلبات أو الحصة اليومية للذكاء الاصطناعي (429)")
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return "", fmt.Errorf("خادم المعالجة السحابي مشغول أو في وضع الإقلاع مؤقتاً (%d). حاول بعد قليل", resp.StatusCode)
 		}
 		return "", fmt.Errorf("فشل خادم الذكاء الاصطناعي (%d)", resp.StatusCode)
 	}

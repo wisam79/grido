@@ -884,3 +884,54 @@ func TestResolveModalAIURL_HTTPSOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestEnhanceImageWithAI_NonJSONStatusMessages(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		wantSubstr string
+	}{
+		{"conflict", http.StatusConflict, "(409)"},
+		{"payload_too_large", http.StatusRequestEntityTooLarge, "(413)"},
+		{"too_many_requests", http.StatusTooManyRequests, "(429)"},
+		{"service_unavailable", http.StatusServiceUnavailable, "(503)"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateAITransport(t)
+			tempDir := t.TempDir()
+			t.Setenv("GRIDO_APP_DIR", tempDir)
+
+			GlobalAIRateLimiter.mu.Lock()
+			oldFilePath := GlobalAIRateLimiter.filePath
+			oldLoaded := GlobalAIRateLimiter.loaded
+			GlobalAIRateLimiter.usage = make(map[string]*AIRateEntry)
+			GlobalAIRateLimiter.filePath = filepath.Join(tempDir, "ai_rate_limits.json")
+			GlobalAIRateLimiter.loaded = true
+			GlobalAIRateLimiter.mu.Unlock()
+			defer func() {
+				GlobalAIRateLimiter.mu.Lock()
+				GlobalAIRateLimiter.filePath = oldFilePath
+				GlobalAIRateLimiter.loaded = oldLoaded
+				GlobalAIRateLimiter.usage = make(map[string]*AIRateEntry)
+				GlobalAIRateLimiter.mu.Unlock()
+			}()
+
+			ts := newHTTPSModalStub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "gateway plain error", tc.statusCode)
+			}))
+			oldURL := ModalAIURL
+			ModalAIURL = ts.URL
+			defer func() { ModalAIURL = oldURL }()
+
+			_, err := NewAIService().EnhanceImageWithAI(aiTestPNG(t), "status-token-"+tc.name, 5)
+			if err == nil {
+				t.Fatalf("expected error for HTTP %d, got nil", tc.statusCode)
+			}
+			if !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Errorf("expected error containing %q, got %q", tc.wantSubstr, err.Error())
+			}
+		})
+	}
+}

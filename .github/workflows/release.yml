@@ -400,7 +400,8 @@ jobs:
 
       # 🔏 توقيع Ed25519 لبصمة المثبت: الرسالة الموقّعة هي بايتات البصمة الخام
       #    (32 بايتاً) لا الملف — نفس ما يتحقق منه internal/service/updater.go.
-      #    غياب سرّ UPDATER_SIGNING_KEY يُنتج تحذيراً صريحاً (لا توقيع صامت).
+      #    Fail-closed: وجود UPDATER_PUBLIC_KEY بلا UPDATER_SIGNING_KEY يُفشل
+      #    الإصدار فوراً منعاً لنشر تحديث يرفضه العملاء المثبّت لديهم المفتاح العام.
       - name: Sign Update Checksums (Ed25519)
         id: sign-update
         shell: pwsh
@@ -409,9 +410,15 @@ jobs:
           UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
         run: |
           if (-not $env:UPDATER_SIGNING_KEY) {
-            Write-Host "::warning::سرّ UPDATER_SIGNING_KEY غير موجود — لا يوجد توقيع Ed25519 لهذا الإصدار؛ العملاء الذين يثبّتون المفتاح العام سيرفضون التحديث."
+            if ($env:UPDATER_PUBLIC_KEY) {
+              throw "فشل حارس سلسلة الثقة: المتغير UPDATER_PUBLIC_KEY مضبوط داخل الثنائي لكن السرّ UPDATER_SIGNING_KEY مفقود — يُرفض نشر إصدار بلا ملف .sig لأن العملاء سيرفضون تثبيته."
+            }
+            Write-Host "::warning::سرّ UPDATER_SIGNING_KEY غير موجود — لا يوجد توقيع Ed25519 لهذا الإصدار؛ يُعتمد التحقق ببصمة SHA-256 فقط."
             "sig=" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
+          }
+          if (-not $env:UPDATER_PUBLIC_KEY) {
+            Write-Host "::warning::السرّ UPDATER_SIGNING_KEY مضبوط لكن المتغير UPDATER_PUBLIC_KEY غير معرّف — سيُنشر .sig لكن الثنائي المبني لن يفرض التحقق بالتوقيع حتى يُضبط UPDATER_PUBLIC_KEY."
           }
           $cmdArgs = @('scripts/sign-update.mjs', '--checksums', 'bin\grido-checksums.txt', '--bin-dir', 'bin')
           if ($env:UPDATER_PUBLIC_KEY) {

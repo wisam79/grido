@@ -205,6 +205,38 @@ export async function prepareImageForAiUpload(
     : canvas.toDataURL('image/jpeg', quality);
 }
 
+export interface AiEnhanceStage {
+  progress: number;
+  text: string;
+}
+
+/**
+ * يحسب تقدم ونص مرحلة الانتظار السحابي (Modal CPU) استناداً إلى الزمن المنقضي الفعلي.
+ * يستخدم منحنى أسياً يتقارب نحو 90% دون التجمّد المبكر بعد 10 ثوانٍ، ويوضّح بصدق
+ * حالة تشغيل الحاوية الباردة (Cold Start) ثم الثواني المنقضية عند التأخر.
+ */
+export function computeAiEnhanceStage(elapsedMs: number): AiEnhanceStage {
+  const elapsedSec = Math.max(0, elapsedMs / 1000);
+  const progress = Math.min(90, Math.round(25 + 65 * (1 - Math.exp(-elapsedSec / 22))));
+
+  if (elapsedSec < 4) {
+    return { progress, text: 'جاري إرسال الصورة وكشف معالم الوجه ...' };
+  }
+  if (elapsedSec < 14) {
+    return { progress, text: 'جاري ترميم الملامح وتكبير الدقة ...' };
+  }
+  if (elapsedSec < 30) {
+    return {
+      progress,
+      text: 'جاري تشغيل خادم المعالجة السحابي — قد يستغرق التشغيل الأول بضع ثوانٍ ...',
+    };
+  }
+  return {
+    progress,
+    text: `جاري استكمال المعالجة السحابية (${Math.floor(elapsedSec)} ث) ...`,
+  };
+}
+
 export function useAiEnhance(
   onUpdate: (id: string, patch: Partial<Record<string, unknown>>) => void,
 ) {
@@ -335,27 +367,21 @@ export function useAiEnhance(
       )
         return;
 
-      setEnhanceProgress(25);
-      setEnhanceProgressText('إرسال الصورة إلى سيرفر المعالجة ...');
+      const serverRequestStartedAt = performance.now();
+      const initialStage = computeAiEnhanceStage(0);
+      useAiEnhanceState.setState({
+        enhanceProgress: initialStage.progress,
+        enhanceProgressText: initialStage.text,
+      });
 
-      // عداد التقدم الديناميكي أثناء معالجة الخادم السحابي
+      // عداد تقدم سلس مبني على الزمن المنقضي الحقيقي دون تحديث جانبي داخل updater
       progressTimer = setInterval(() => {
-        setEnhanceProgress((prev) => {
-          if (prev < 45) {
-            setEnhanceProgressText('كشف معالم الوجه ومحاذاة البكسلات ...');
-            return prev + 5;
-          }
-          if (prev < 75) {
-            setEnhanceProgressText('ترميم العيون والملامح وتكبير الدقة ...');
-            return prev + 3;
-          }
-          if (prev < 90) {
-            setEnhanceProgressText('إنهاء اللمسات الأخيرة واسترجاع النتيجة ...');
-            return prev + 1;
-          }
-          return prev;
+        const nextStage = computeAiEnhanceStage(performance.now() - serverRequestStartedAt);
+        useAiEnhanceState.setState({
+          enhanceProgress: nextStage.progress,
+          enhanceProgressText: nextStage.text,
         });
-      }, 350);
+      }, 500);
 
       const resultStr = await withinDeadline(() =>
         EnhanceImageWithAI(base64Image, requestState.user?.token || '', dailyLimit),
@@ -393,8 +419,10 @@ export function useAiEnhance(
       if (
         documentSession !== getDocumentSession() ||
         projectId !== useEditorStore.getState().projectId
-      )
+      ) {
+        toast.info('تم تجاهل نتيجة الترميم لأن المستند تبدّل أثناء المعالجة السحابية.');
         return;
+      }
       const live = findLiveAiTarget(target.id);
       if (!live) {
         toast.info('تم إلغاء الترميم: العنصر لم يعد موجوداً.');
@@ -435,7 +463,19 @@ export function useAiEnhance(
         return;
       }
       setEnhanceProgress(100);
-      toast.success('تم ترميم الصورة بنجاح وتطبيقها مباشرة! (يمكنك التراجع بـ Ctrl+Z)');
+      const serverDuration =
+        typeof result.processing_seconds === 'number' &&
+        Number.isFinite(result.processing_seconds) &&
+        result.processing_seconds > 0
+          ? result.processing_seconds
+          : typeof duration === 'number' && Number.isFinite(duration) && duration > 0
+            ? duration
+            : null;
+      toast.success(
+        serverDuration !== null
+          ? `تم ترميم الصورة بنجاح خلال ${serverDuration.toFixed(1)} ث وتطبيقها مباشرة! (يمكنك التراجع بـ Ctrl+Z)`
+          : 'تم ترميم الصورة بنجاح وتطبيقها مباشرة! (يمكنك التراجع بـ Ctrl+Z)',
+      );
     } catch (err) {
       if (progressTimer) {
         clearInterval(progressTimer);

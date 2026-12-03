@@ -1,9 +1,14 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EnhanceImageWithAI, GetImageDimensions, SaveImageFromBase64 } from '@bindings/grido/app';
 
-import { useAiEnhance, useAiEnhanceState } from '../src/hooks/use-ai-enhance';
+import {
+  computeAiEnhanceStage,
+  useAiEnhance,
+  useAiEnhanceState,
+} from '../src/hooks/use-ai-enhance';
 import { useRenderQuality } from '../src/lib/canvas/render-quality';
 import { useEditorStore } from '../src/lib/editor-store';
 import { advanceDocumentSession } from '../src/lib/io/document-session';
@@ -346,5 +351,44 @@ describe('useAiEnhance — reported cost compatibility', () => {
     );
     await enhanceSlot();
     expect(logAiUsage).toHaveBeenCalledWith(expect.objectContaining({ costUsd: expected }));
+  });
+});
+
+describe('useAiEnhance — honest wait progress and completion feedback', () => {
+  it('progresses smoothly across cloud cold-start phases without stalling early at 90%', () => {
+    const s0 = computeAiEnhanceStage(0);
+    const s6 = computeAiEnhanceStage(6_000);
+    const s18 = computeAiEnhanceStage(18_000);
+    const s35 = computeAiEnhanceStage(35_000);
+
+    expect(s0.progress).toBe(25);
+    expect(s6.progress).toBeGreaterThan(s0.progress);
+    expect(s6.progress).toBeLessThan(65);
+    expect(s18.progress).toBeGreaterThan(s6.progress);
+    expect(s18.progress).toBeLessThan(90);
+    expect(s35.progress).toBeGreaterThan(s18.progress);
+    expect(s35.progress).toBeLessThanOrEqual(90);
+
+    expect(s0.text).toMatch(/^جاري /);
+    expect(s6.text).toMatch(/^جاري /);
+    expect(s18.text).toContain('التشغيل الأول');
+    expect(s35.text).toContain('35 ث');
+  });
+
+  it('includes measured server duration in success toast when returned by Modal', async () => {
+    vi.mocked(EnhanceImageWithAI).mockResolvedValueOnce(
+      JSON.stringify({ image: resultImage, processing_seconds: 6.84 }),
+    );
+    await enhanceSlot();
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('6.8 ث'));
+  });
+
+  it('informs the user when an inference result is discarded due to document switch', async () => {
+    vi.mocked(EnhanceImageWithAI).mockImplementationOnce((async () => {
+      advanceDocumentSession();
+      return JSON.stringify({ image: resultImage });
+    }) as never);
+    await enhanceSlot();
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('تبدّل أثناء المعالجة'));
   });
 });
