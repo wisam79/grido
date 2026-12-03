@@ -5,7 +5,7 @@ import { classifySaveResult } from '@/lib/io/save-result';
 import { fetchLocalApi, isLocalApiAvailable } from '@/lib/local-api';
 import { createLogger } from '@/lib/logger';
 
-import { assertValidTiffBlob } from './export-cmyk';
+import { assertValidPdfBlob, assertValidTiffBlob } from './export-cmyk';
 import { exportCanvas } from './export-image';
 import { CanvasTooLargeError } from './export-limits';
 import { SaveFileDialog } from '../../../wailsjs/go/main/App';
@@ -76,6 +76,8 @@ async function ensureFallbackBlob(
   throwIfAborted(signal);
   if (/\.tiff?$/i.test(filename) || (sourceFilename && /\.tiff?$/i.test(sourceFilename))) {
     await assertValidTiffBlob(actualBlob, signal);
+  } else if (/\.pdf$/i.test(filename) || (sourceFilename && /\.pdf$/i.test(sourceFilename))) {
+    await assertValidPdfBlob(actualBlob, signal);
   }
   return actualBlob;
 }
@@ -148,6 +150,9 @@ export async function downloadBlob(
     } else if (/\.tiff?$/i.test(filename)) {
       displayName = 'TIFF Image (*.tif;*.tiff)';
       pattern = '*.tif;*.tiff';
+    } else if (/\.pdf$/i.test(filename)) {
+      displayName = 'PDF Document (*.pdf)';
+      pattern = '*.pdf';
     }
 
     const savePromise = SaveFileDialog(data, filename, displayName, pattern);

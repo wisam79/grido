@@ -28,6 +28,7 @@ import {
   exportSlotCanvas,
   applyBleedAndCropMarks,
   runCmykExport,
+  runPdfExport,
   CanvasTooLargeError,
 } from '@/lib/export';
 import { classifySaveResult } from '@/lib/io/save-result';
@@ -105,7 +106,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
   // 🛡️ رمز الجولة: بدء تصدير جديد يُبطل الجولة القديمة (يمنع تصديرين
   // متزامنين بعد السماح بالإغلاق أثناء التحميل — Bug#9 سابقاً بالمنع الكلي).
   const runTokenRef = useRef(0);
-  const [format, setFormat] = useState<'png' | 'jpg'>('png');
+  const [format, setFormat] = useState<'png' | 'jpg' | 'pdf'>('png');
   // 🎨 فضاء الألوان: RGB (افتراضي، تصدير عميل) أو CMYK/TIFF في الخلفية
   const [colorSpace, setColorSpace] = useState<'rgb' | 'cmyk'>('rgb');
   const [quality, setQuality] = useState(95);
@@ -243,7 +244,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
             slotRectsMM: getCollageExportSlotRectsMM(
               { slots, canvasWidth, canvasHeight, collageTemplate, collageMargin, collageGap },
               exportDpi,
-              colorSpace === 'rgb' && batchExport,
+              colorSpace === 'rgb' && format !== 'pdf' && batchExport,
             ),
             imageDimensions: getLoadedImageDimensions(slots, loadResult.loaded),
             failedSlotIds: loadResult.failedSlotIds,
@@ -286,6 +287,55 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
             );
           }
         }
+        // 📄 مسار PDF (sRGB): يُنفَّذ في الخلفية (Go) بمقاس فيزيائي دقيق
+        if (colorSpace === 'rgb' && format === 'pdf') {
+          const dpi = exportDpi;
+          const widthMM = pxToMm(canvasWidth, dpi);
+          const heightMM = pxToMm(canvasHeight, dpi);
+
+          setExportStep('جاري إنشاء ملف PDF...');
+          const { blob: pdfBlob, sourceFilename } = await runPdfExport({
+            stage: stageRef.current,
+            dpi,
+            paperWidthMM: widthMM,
+            paperHeightMM: heightMM,
+            backgroundColor: backgroundColor === 'transparent' ? previewWhite() : backgroundColor,
+            signal,
+          });
+
+          if (shouldStop()) return;
+
+          const dateStr = new Date().toISOString().slice(0, 10);
+          const name = activeTemplate
+            ? `Grido_${(activeTemplate.name || 'Template').replace(/\s+/g, '_')}_${activeTemplate.widthMM}x${activeTemplate.heightMM}mm_${dateStr}.pdf`
+            : `Grido_${mode === 'collage' ? 'Collage' : 'Design'}_${dateStr}_${Date.now().toString().slice(-4)}.pdf`;
+
+          setExportStep('جاري حفظ ملف PDF...');
+          const res = await downloadBlob(
+            pdfBlob,
+            name,
+            undefined,
+            undefined,
+            sourceFilename,
+            signal,
+          );
+          if (shouldStop()) return;
+          SetTaskbarProgress(0, 'none').catch(() => {});
+          const outcome = classifySaveResult(res);
+          if (outcome === 'success') {
+            setProgress(100);
+            toast.success('تم تصدير ملف PDF بنجاح');
+            SendNotification('Grido Studio', 'تم تصدير ملف PDF وحفظه', '').catch(() => {});
+            onOpenChange(false);
+          } else if (outcome === 'cancel') {
+            setExportMessage('تم إلغاء التصدير');
+            toast.info('تم إلغاء التصدير');
+          } else {
+            showError(toErrorMessage(res, 'فشل حفظ ملف PDF'));
+          }
+          return;
+        }
+
         // 🎨 مسار CMYK: يُنفَّذ في الخلفية (Go) عبر ExportPrintSheet — لا يدعم
         // تصدير الخلايا المنفصلة، لذا يسبق فرع الدفعات ويُخرج التصميم كملف واحد.
         if (colorSpace === 'cmyk') {
@@ -371,7 +421,8 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
             const itemLabel = `${i + 1} من ${validSlots.length}`;
             try {
               setExportStep(`جاري إنشاء الصورة ${itemLabel}...`);
-              const blob = await exportSlotCanvas(slot.id, format, quality / 100);
+              const rasterFormat: 'png' | 'jpg' = format === 'jpg' ? 'jpg' : 'png';
+              const blob = await exportSlotCanvas(slot.id, rasterFormat, quality / 100);
               if (shouldStop()) return;
               if (!blob) throw new Error('تعذر إنشاء الصورة');
               if (bleedMM > 0) setExportStep(`جاري تجهيز النزيف للصورة ${itemLabel}...`);
@@ -381,7 +432,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                       blob,
                       bleedMM,
                       showCropMarks,
-                      format,
+                      rasterFormat,
                       quality / 100,
                       exportDpi,
                       signal,
@@ -457,7 +508,8 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           }
         } else {
           setExportStep('جاري إنشاء الصورة...');
-          const blob = await exportCanvas(format, quality / 100, stageRef.current);
+          const rasterFormat: 'png' | 'jpg' = format === 'jpg' ? 'jpg' : 'png';
+          const blob = await exportCanvas(rasterFormat, quality / 100, stageRef.current);
           // المستخدم أغلق النافذة أثناء التصدير — لا نُظهر حوار الحفظ ولا رسائل (إصلاح Bug#9)
           if (blob && !shouldStop()) {
             setExportStep('جاري تجهيز النزيف وعلامات القص...');
@@ -465,7 +517,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               blob,
               bleedMM,
               showCropMarks,
-              format,
+              rasterFormat,
               quality / 100,
               exportDpi,
               signal,
@@ -600,7 +652,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
             <div
               role="radiogroup"
               aria-labelledby="export-format-label"
-              className={`grid gap-2 ${colorSpace === 'rgb' ? 'grid-cols-2' : 'grid-cols-1'}`}
+              className={`grid gap-2 ${colorSpace === 'rgb' ? 'grid-cols-3' : 'grid-cols-1'}`}
             >
               {colorSpace === 'rgb' ? (
                 <>
@@ -615,6 +667,12 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                     title="JPG"
                     subtitle="حجم أصغر"
                     onClick={() => setFormat('jpg')}
+                  />
+                  <FormatOptionButton
+                    selected={format === 'pdf'}
+                    title="PDF"
+                    subtitle="مقاس فيزيائي"
+                    onClick={() => setFormat('pdf')}
                   />
                 </>
               ) : (
@@ -631,6 +689,11 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           {colorSpace === 'cmyk' && (
             <p className="text-control text-muted-foreground">
               ملف TIFF بفصل أحبار CMYK، بنفس دقة التصميم ودون نزيف أو علامات قص.
+            </p>
+          )}
+          {colorSpace === 'rgb' && format === 'pdf' && (
+            <p className="text-control text-muted-foreground">
+              ملف PDF بمقاس فيزيائي دقيق (sRGB)، جاهز للطباعة دون نزيف أو تقسيم للخلايا.
             </p>
           )}
 
@@ -726,7 +789,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               </div>
             )}
 
-            {colorSpace === 'rgb' && (
+            {colorSpace === 'rgb' && format !== 'pdf' && (
               <>
                 <div className="space-y-3">
                   <FluentSliderField
@@ -757,7 +820,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               </>
             )}
 
-            {mode === 'collage' && colorSpace === 'rgb' && (
+            {mode === 'collage' && colorSpace === 'rgb' && format !== 'pdf' && (
               <div className="border-t border-border/50 pt-3">
                 <FluentSettingRow
                   label="تصدير الصور كملفات منفصلة"
@@ -779,11 +842,11 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           <div className="px-1 pb-2 space-y-1" role="status" aria-live="polite">
             <div className="flex justify-between text-xs text-muted-foreground font-medium">
               <span>{exportStep}</span>
-              {batchExport && colorSpace === 'rgb' && mode === 'collage' && (
+              {batchExport && colorSpace === 'rgb' && format !== 'pdf' && mode === 'collage' && (
                 <span className="font-mono font-bold text-primary">{progress}% محفوظ</span>
               )}
             </div>
-            {batchExport && colorSpace === 'rgb' && mode === 'collage' && (
+            {batchExport && colorSpace === 'rgb' && format !== 'pdf' && mode === 'collage' && (
               <Progress
                 value={progress}
                 aria-label="الصور المحفوظة"

@@ -23,6 +23,7 @@ import {
 import * as imageDimensions from '../src/lib/canvas/image-dimensions';
 import { captureStageBlob } from '../src/lib/canvas/konva-export-utils';
 import { useEditorStore } from '../src/lib/editor-store';
+import * as exportProject from '../src/lib/export/export-project';
 
 import type { usePrintLayout } from '../src/hooks/use-print-layout';
 import type { CanvasSlot } from '../src/lib/store/types';
@@ -1334,6 +1335,41 @@ describe('عقد حمولة الطباعة (PrintRequest Contract)', () => {
       expect(resolveSpy).not.toHaveBeenCalled();
     } finally {
       resolveSpy.mockRestore();
+    }
+  });
+
+  it('عند طلب exportFormat: pdf يمرّر صيغة pdf ويحفظ الملف عبر downloadBlob دون PrintDirect', async () => {
+    const downloadSpy = vi.spyOn(exportProject, 'downloadBlob').mockResolvedValue('success');
+    const onDone = vi.fn();
+    mockExportPrintSheet.mockResolvedValueOnce({
+      success: true,
+      filePath: 'C:/Exports/print_sheet_99.pdf',
+      htmlDoc: '',
+    });
+
+    try {
+      await runPrint(makeContext(), onDone, { directPrint: false, exportFormat: 'pdf' });
+
+      expect(mockExportPrintSheet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          exportFormat: 'pdf',
+          colorSpace: 'sRGB',
+          showCutLines: true,
+        }),
+      );
+      expect(mockPrintDirect).not.toHaveBeenCalled();
+      expect(downloadSpy).toHaveBeenCalledWith(
+        expect.any(Blob),
+        expect.stringMatching(/\.pdf$/),
+        undefined,
+        undefined,
+        'print_sheet_99.pdf',
+        expect.any(AbortSignal),
+      );
+      expect(mockToastSuccess).toHaveBeenCalledWith('تم حفظ ورقة الطباعة بصيغة PDF بنجاح');
+      expect(onDone).toHaveBeenCalledTimes(1);
+    } finally {
+      downloadSpy.mockRestore();
     }
   });
 });

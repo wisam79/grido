@@ -19,7 +19,9 @@ import {
   MagnifyingGlassMinus,
   Gear,
   FloppyDisk,
+  FileText,
   WarningCircle,
+  X,
 } from '@/components/ui/icons';
 import { PageOrientationIcon } from '@/components/ui/image-icons';
 import { Label } from '@/components/ui/label';
@@ -51,10 +53,45 @@ import {
   GetSupportedPapers,
 } from '../../../../wailsjs/go/handlers/PrintHandler';
 import { SheetPreview } from '../print/print-preview';
-import { usePrintExport } from '../print/use-print-export';
+import { usePrintExport, type PrintJobStatus } from '../print/use-print-export';
+import { usePrinterPlan } from '../print/use-printer-plan';
 import type { SupportedPaperInfo } from '@bindings/grido/internal/core/domain';
 
 const logger = createLogger('print-dialog');
+
+function getPrintJobLabel(status: PrintJobStatus): string {
+  switch (status.stage) {
+    case 'resolving':
+      return 'جاري التحقق من خطة الطابعة ...';
+    case 'submitting':
+      return status.printerName
+        ? `جاري الإرسال إلى ${status.printerName} ...`
+        : 'جاري الإرسال إلى الطابعة ...';
+    case 'spooling':
+      return status.spoolJobId
+        ? `جاري الطباعة — المهمة #${status.spoolJobId}`
+        : 'جاري المتابعة في طابور الطباعة ...';
+    case 'saving':
+      return 'جاري حفظ ملف PDF ...';
+    default:
+      return 'جاري تجهيز ورقة الطباعة ...';
+  }
+}
+
+function getPrintActionBusyLabel(status: PrintJobStatus): string {
+  switch (status.stage) {
+    case 'resolving':
+      return 'جاري التحقق ...';
+    case 'submitting':
+      return 'جاري الإرسال ...';
+    case 'spooling':
+      return 'جاري الطباعة ...';
+    case 'saving':
+      return 'جاري الحفظ ...';
+    default:
+      return 'جاري التجهيز ...';
+  }
+}
 
 /** مفتاح حفظ الطابعة المختارة بين الجلسات (هدف «الخصائص» والطباعة المباشرة). */
 const PRINT_PRINTER_STORAGE_KEY = 'grido-print-selected-printer';
@@ -310,7 +347,8 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
     printColorSpace: printSettings.colorSpace || 'sRGB',
     printOutputFormat: printSettings.outputFormat,
   });
-  const { isExporting, cancelExport, handlePrint } = exporter;
+  const { isExporting, jobStatus: rawJobStatus, cancelExport, handlePrint } = exporter;
+  const jobStatus: PrintJobStatus = rawJobStatus ?? { stage: 'idle' };
 
   useEffect(() => {
     if (open) {
@@ -507,6 +545,18 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
       ? 'مقاس التصميم'
       : (sanitizedDriverPapers.find((paper) => getDriverPaperKey(paper) === selectedPaperValue)
           ?.name ?? ALL_PAPER_SIZES.find((paper) => paper.id === selectedPaperValue)?.name);
+
+  const isBorderlessRequest = effectiveMarginMM === 0 && matchedPaper?.isBorderless === true;
+  const { summary: printerPlanSummary } = usePrinterPlan({
+    enabled: open && !isCmykPrint && Boolean(selectedPrinter),
+    printerName: selectedPrinter,
+    formName: matchedPaper?.name,
+    paperId: matchedPaper?.id,
+    paperWidthMM: paperWidth,
+    paperHeightMM: paperHeight,
+    orientation: printSettings.orientation || 'portrait',
+    borderless: isBorderlessRequest,
+  });
 
   useEffect(() => {
     exporter.setPrintInvocation({
@@ -777,6 +827,50 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                       {matchedPaper.isBorderless ? 'بدون حواف' : 'قد لا يدعم الحواف الصفرية'}
                     </span>
                   )}
+                </div>
+              )}
+              {!isCmykPrint &&
+                printerPlanSummary?.status === 'exact' &&
+                printerPlanSummary.printableAreaText && (
+                  <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground px-0.5">
+                    <span>المساحة القابلة للطباعة:</span>
+                    <span className="font-mono tabular-nums" dir="ltr">
+                      {printerPlanSummary.printableAreaText}
+                    </span>
+                  </div>
+                )}
+              {!isCmykPrint && printerPlanSummary?.status === 'adjusted' && (
+                <div
+                  role="status"
+                  data-testid="printer-plan-warning"
+                  className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning/10 px-2.5 py-2 text-mini text-warning"
+                >
+                  <WarningCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-semibold leading-snug">{printerPlanSummary.title}</p>
+                    {printerPlanSummary.detail && (
+                      <p className="text-micro leading-relaxed text-warning/90">
+                        {printerPlanSummary.detail}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+              {!isCmykPrint && printerPlanSummary?.status === 'rejected' && (
+                <div
+                  role="alert"
+                  data-testid="printer-plan-error"
+                  className="flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-mini text-destructive"
+                >
+                  <WarningCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-semibold leading-snug">{printerPlanSummary.title}</p>
+                    {printerPlanSummary.detail && (
+                      <p className="text-micro leading-relaxed text-destructive/90">
+                        {printerPlanSummary.detail}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
               {!isLoadingPrinters && printers.length === 0 && (
@@ -1145,6 +1239,35 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
               </div>
             </div>
 
+            {isExporting && jobStatus.stage !== 'idle' && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="print-job-status-bar"
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border/60 bg-muted/60 text-xs text-foreground shrink-0"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Spinner className="w-3.5 h-3.5 shrink-0 text-primary" size={14} />
+                  <div className="min-w-0">
+                    <span className="font-semibold">{getPrintJobLabel(jobStatus)}</span>
+                    {jobStatus.detail && (
+                      <span className="ms-2 text-warning font-medium">{jobStatus.detail}</span>
+                    )}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => cancelExport({ notify: true })}
+                  className="h-7 px-2.5 gap-1 text-xs font-semibold rounded-md border-border/60 bg-background hover:bg-muted cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+                >
+                  <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>إلغاء المهمة</span>
+                </Button>
+              </div>
+            )}
+
             {hasContent && isOverflowing && (
               <div
                 role="alert"
@@ -1255,13 +1378,33 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
               إلغاء
             </Button>
 
+            {!isCmykPrint && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  handlePrint(effectiveMarginMM, () => onOpenChange(false), {
+                    directPrint: false,
+                    exportFormat: 'pdf',
+                  })
+                }
+                title="حفظ ورقة الطباعة كملف PDF بمقاسها الفيزيائي الدقيق وخطوط القص المتجهة"
+                className="h-8 px-3.5 gap-1.5 text-xs font-semibold cursor-pointer rounded-md shadow-none hover:bg-muted/80 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+                disabled={isExporting || !hasContent}
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>حفظ PDF</span>
+              </Button>
+            )}
+
             <Button
               onClick={() =>
                 handlePrint(effectiveMarginMM, () => onOpenChange(false), {
                   printerName: selectedPrinter,
                   formName: matchedPaper?.name,
                   paperId: matchedPaper?.id,
-                  borderless: effectiveMarginMM === 0 && matchedPaper?.isBorderless === true,
+                  borderless: isBorderlessRequest,
                 })
               }
               title={
@@ -1275,7 +1418,8 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
             >
               {isExporting ? (
                 <>
-                  <Spinner className="w-3.5 h-3.5" size={14} /> <span>جاري التجهيز ...</span>
+                  <Spinner className="w-3.5 h-3.5" size={14} />{' '}
+                  <span>{getPrintActionBusyLabel(jobStatus)}</span>
                 </>
               ) : isCmykPrint ? (
                 <>

@@ -368,6 +368,7 @@ func TestAssetServer_SaveFile_FiltersByExtension(t *testing.T) {
 		{"image.jpg", "*.jpg;*.jpeg"},
 		{"image.jpeg", "*.jpg;*.jpeg"},
 		{"image.png", "*.png"},
+		{"sheet.pdf", "*.pdf"},
 	}
 
 	for _, tt := range tests {

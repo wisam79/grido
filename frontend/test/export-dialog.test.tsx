@@ -11,6 +11,7 @@ import {
   exportSlotCanvas,
   downloadBlob,
   runCmykExport,
+  runPdfExport,
   applyBleedAndCropMarks,
 } from '../src/lib/export';
 import { triggerMemoryTrim } from '../src/lib/memory-trim';
@@ -30,6 +31,12 @@ vi.mock('../src/lib/export', () => ({
     Promise.resolve({
       blob: new Blob(['cmyk'], { type: 'image/tiff' }),
       sourceFilename: 'print_1.tif',
+    }),
+  ),
+  runPdfExport: vi.fn(() =>
+    Promise.resolve({
+      blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+      sourceFilename: 'print_1.pdf',
     }),
   ),
   CanvasTooLargeError: class CanvasTooLargeError extends Error {},
@@ -54,6 +61,7 @@ vi.mock('../src/lib/canvas/stage-context', () => ({
 }));
 
 const mockRunCmykExport = vi.mocked(runCmykExport);
+const mockRunPdfExport = vi.mocked(runPdfExport);
 const mockDownloadBlob = vi.mocked(downloadBlob);
 const mockExportCanvas = vi.mocked(exportCanvas);
 
@@ -727,6 +735,31 @@ describe('ExportDialog Component Tests', () => {
 
       expect(toast.error).toHaveBeenCalledWith('CMYK encode failed');
       expect(mockDownloadBlob).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('مسار تصدير PDF (sRGB بمقاس فيزيائي)', () => {
+    it('يخفي خيارات الجودة والنزيف والدفعي عند اختيار PDF ويستدعي runPdfExport ويحفظ .pdf', async () => {
+      useEditorStore.getState().setMode('collage');
+      const handleOpenChange = vi.fn();
+      renderWithProviders(<ExportDialog open={true} onOpenChange={handleOpenChange} />);
+
+      fireEvent.click(screen.getByText('PDF'));
+      expect(screen.queryByText('جودة الصورة')).not.toBeInTheDocument();
+      expect(screen.queryByText('هامش النزيف والقص')).not.toBeInTheDocument();
+      expect(screen.queryByText('تصدير الصور كملفات منفصلة')).not.toBeInTheDocument();
+
+      await clickExportAndSettle();
+
+      expect(mockRunPdfExport).toHaveBeenCalledTimes(1);
+      expect(mockDownloadBlob).toHaveBeenCalledTimes(1);
+      const [blob, filename, , , sourceFilename, signal] = mockDownloadBlob.mock.calls[0];
+      expect(blob).toBeInstanceOf(Blob);
+      expect(String(filename)).toMatch(/\.pdf$/);
+      expect(sourceFilename).toBe('print_1.pdf');
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(toast.success).toHaveBeenCalledWith('تم تصدير ملف PDF بنجاح');
+      expect(handleOpenChange).toHaveBeenCalledWith(false);
     });
   });
 });

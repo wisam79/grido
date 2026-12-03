@@ -8,7 +8,8 @@
 - **قرار التوجه (2026-11-24):** أُوقفت توسعة الميزات بعد إغلاق `FF-01…FF-06`، وأُلغيت جولة `AC-01` بطلب المالك («انا جربت بنفسي والامور تمام»)، وتبقى البنود العشرة (`PR-01…PR-04`, `ST-01…ST-03`, `CP-01…CP-03`) مؤجلة (`deferred`) لا تُفعَّل إلا بموافقة صريحة.
 - **موجة الصقل المكتملة (`FF-01…FF-06`):** النقر المزدوج الذكي وحفظ أصل القص (`FF-01`) · ضبط الكادر غير الهدّام `cropZoom/Pan` (`FF-02`) · توحيد الأقنعة الهندسية الثمانية (`FF-03`) · إفلات الصور داخل الأشكال وتقنيع التحديد (`FF-04`) · تهذيب المفتش والشريط السريع (`FF-05`) · استيراد وتعقيم وتلوين شعارات `.svg` بضغطة واحدة (`FF-06`).
 - **توحيد الهوية البصرية وتنظيف CSS (2026-11-24 · `3549be03`):** توحيد `GRIDO_BRAND_GEOMETRY` وربط `--color-destructive-foreground`/`--color-destructive-action` في `@theme inline` وتنظيف `index.css` وتصفير الألوان الخام في 25 ملفاً مع تحصين `ui-compliance.test.ts`.
-- **إصلاحات لقطات المحرر السبع (2026-11-25 · غير ملتزمة محلياً بعد):** إصلاح قوس «ختم» في `freeform-text-tab.tsx`، مزامنة `photoType` ومصفوفة المحاذاة في الكولاج، منع تصادم أرقام المسطرة في `ruler.tsx`، نقل تذييل `collage-autofill-tab.tsx` إلى `usePanelFooterPortal`، وربط `grido:open-properties-panel`، وصقل لوحة «إعدادات الورقة» (`canvas-dimensions-panel.tsx`, `grid-columns-panel.tsx`, `color-panel.tsx`, `shared-controls.tsx`, `slider.tsx`) — اجتياز `format:check` و`lint` و`typecheck` و10 حزم Vitest مستهدفة و`docs-gate --strict-refs`.
+- **إصلاحات لقطات المحرر السبع وإطلاق `v1.36.0` (`42d0bb34` · 2026-12-02):** دمج إصلاحات المحرر ولوحة «إعدادات الورقة» وتوحيد أدوات الإلغاء وأحداث مساحة العمل وقوالب الملصقات وتثبيت الاستعادة والطباعة في `v1.36.0`.
+- **صقل مفصل الطباعة وإخراج المطبعة (`P-PRINT-ORCH` + ربط PDF في الواجهة · 2026-12-03 · غير ملتزم محلياً بعد):** استعلام خطة الطابعة المسبقة (`ResolvePrinterPlan` عبر `usePrinterPlan`) وعرض تنبيهات الرفض/التصغير/المساحة القابلة للطباعة داخل `print-dialog.tsx` قبل الطباعة، وإضافة شريط حالة السبول الحيّ وزر «إلغاء المهمة» (`CancelSpoolJob`/`CancelPrintJob`) دون إغلاق الحوار، وربط تصدير PDF الموجود في Go بواجهتَي `print-dialog.tsx` و`export-dialog.tsx` مع دعم فلتر `*.pdf` و`application/pdf` في `asset_server.go` و`downloadBlob`.
 
 ---
 
@@ -41,10 +42,9 @@
 
 | # | الفجوة | الموقع | الخطورة |
 | --- | --- | --- | --- |
-| — | تصنيفا `visa` و`personal` بلا قوالب فعلية | `photo-templates.ts` | تجميلية |
+| — | تصنيفا `personal` و`collage` بلا قوالب فعلية (`visa` يحتوي قوالب بالفعل) | `photo-templates.ts` | تجميلية |
 | L-6 | لا ترحيلات إصدارية للمشاريع (`VERSION=1` ثابت) | `project-serializer.ts` | تجميلية |
 | — | تحويل CMYK بلا ملفات ICC | `print_service.go` | منخفضة (محمي: TIFF حامل CMYK الوحيد) |
-| P-PRINT-ORCH | ربط بعض تفاصيل `ResolvePrinterPlan`/`CancelSpoolJob` في الواجهة | `print-dialog.tsx` + `use-print-export.ts` | متوسطة |
 | P-PRINT-PHYSICAL | قبول الطباعة الفيزيائية على عتاد حقيقي | `docs/print-acceptance/` | بوابة مالك |
 | — | كشف تكبير النافذة استدلالي | `use-window-controls.ts` | تجميلية |
 | S-1 / S-2 | توقيع `.sig` تلقائياً في الإصدار وتعريف `UPDATER_PUBLIC_KEY` | `.github/workflows/release.yml` + `updater.go` | منخفضة–متوسطة (يخففه SHA-256 fail-closed) |

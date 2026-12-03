@@ -24,6 +24,7 @@ vi.mock('../src/components/editor/print/use-print-export', () => {
   return {
     usePrintExport: () => ({
       isExporting: false,
+      jobStatus: { stage: 'idle' as const },
       cancelExport,
       handlePrint,
       handlePrintRef,
@@ -46,9 +47,22 @@ vi.mock('@bindings/grido/internal/handlers/printhandler', () => ({
   PrintNative: vi.fn(() => Promise.resolve({ success: true })),
   GetPrinters: vi.fn(() => Promise.resolve({ success: true, printers: [] })),
   OpenPrinterPreferences: vi.fn(() => Promise.resolve({ success: true })),
+  ResolvePrinterPlan: vi.fn(() =>
+    Promise.resolve({
+      success: true,
+      code: 'EXACT',
+      appliedFormName: '',
+      appliedPaperId: 0,
+      paperWidthMM: 210,
+      paperHeightMM: 297,
+      scale: 1,
+      fallbackReason: '',
+    }),
+  ),
   // 🛑 عقد الإلغاء الجديد (C4) — يُستدعى من cancelExport في use-print-export
   CancelActivePrintJobs: vi.fn(() => Promise.resolve(undefined)),
   CancelPrintJob: vi.fn(() => Promise.resolve(undefined)),
+  CancelSpoolJob: vi.fn(() => Promise.resolve(undefined)),
 }));
 
 vi.mock('@bindings/grido/app', () => ({

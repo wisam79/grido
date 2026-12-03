@@ -23,11 +23,14 @@ import {
   loadCollageSlotImages,
   runCollagePreflight,
 } from '@/lib/export/collage-preflight-helpers';
+import { basename } from '@/lib/export/export-cmyk';
 import { CanvasTooLargeError } from '@/lib/export/export-limits';
+import { downloadBlob } from '@/lib/export/export-project';
 import {
   resolveFreeformImageDimensions,
   runFreeformPreflight,
 } from '@/lib/export/freeform-preflight';
+import { classifySaveResult } from '@/lib/io/save-result';
 import { createLogger } from '@/lib/logger';
 import { computeBlockPosition, computeCollageSlotRectMM } from '@/lib/print/print-layout-math';
 import { buildSingleComposition } from '@/lib/print/single-print-composition';
@@ -47,10 +50,28 @@ import type { PrintSettings } from '@/lib/store/types';
 
 export interface PrintExecuteOptions {
   directPrint?: boolean;
+  exportFormat?: 'pdf';
   printerName?: string;
   formName?: string;
   paperId?: number;
   borderless?: boolean;
+}
+
+export type PrintJobStage =
+  'idle' | 'preparing' | 'resolving' | 'submitting' | 'spooling' | 'saving';
+
+export interface PrintJobStatus {
+  stage: PrintJobStage;
+  printerName?: string;
+  spoolJobId?: number;
+  detail?: string;
+  canCancelSpool?: boolean;
+}
+
+const IDLE_JOB_STATUS: PrintJobStatus = { stage: 'idle' };
+
+export interface CancelPrintExportOptions {
+  notify?: boolean;
 }
 
 // Re-export helpers for backward compatibility with existing unit tests
@@ -224,10 +245,12 @@ export function usePrintExport({
   const backgroundGradientColor2 = useEditorStore((state) => state.backgroundGradientColor2);
   const backgroundGradientAngle = useEditorStore((state) => state.backgroundGradientAngle);
   const [isExporting, setIsExportingState] = useState(false);
+  const [jobStatus, setJobStatus] = useState<PrintJobStatus>(IDLE_JOB_STATUS);
   const isExportingRef = useRef(false);
   const attemptRef = useRef(0);
   const generationJobIdRef = useRef<string | null>(null);
   const directSubmissionRef = useRef<DirectSubmission | null>(null);
+  const saveAbortRef = useRef<AbortController | null>(null);
   const pollingResolversRef = useRef<Set<() => void>>(new Set());
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const mountedRef = useRef(true);
@@ -242,6 +265,8 @@ export function usePrintExport({
       attempts.current += 1;
       isExportingRef.current = false;
       generationJobIdRef.current = null;
+      saveAbortRef.current?.abort();
+      saveAbortRef.current = null;
       if (directSubmissionRef.current) cancelDirectSubmission(directSubmissionRef.current);
       directSubmissionRef.current = null;
       pollingResolvers.forEach((resolve) => resolve());
@@ -273,27 +298,43 @@ export function usePrintExport({
   const setExporting = useCallback((v: boolean) => {
     isExportingRef.current = v;
     setIsExportingState(v);
+    if (!v) {
+      setJobStatus(IDLE_JOB_STATUS);
+    }
   }, []);
 
-  const cancelExport = useCallback(() => {
-    const generationJobId = generationJobIdRef.current;
-    const submission = directSubmissionRef.current;
-    generationJobIdRef.current = null;
-    directSubmissionRef.current = null;
-    attemptRef.current++;
-    clearScheduledTimers();
-    stopPollingWaiters();
-    setExporting(false);
+  const cancelExport = useCallback(
+    (options?: CancelPrintExportOptions) => {
+      const generationJobId = generationJobIdRef.current;
+      const submission = directSubmissionRef.current;
+      const hadActiveJob = Boolean(isExportingRef.current || generationJobId || submission);
+      generationJobIdRef.current = null;
+      directSubmissionRef.current = null;
+      saveAbortRef.current?.abort();
+      saveAbortRef.current = null;
+      attemptRef.current++;
+      clearScheduledTimers();
+      stopPollingWaiters();
+      setExporting(false);
 
-    if (generationJobId && typeof CancelPrintJob === 'function') {
-      CancelPrintJob(generationJobId).catch(() => {});
-    }
-    if (submission) cancelDirectSubmission(submission);
-    SetTaskbarProgress(0, 'none').catch(() => {});
-    if (typeof document !== 'undefined' && document.body) {
-      document.body.style.pointerEvents = '';
-    }
-  }, [clearScheduledTimers, setExporting, stopPollingWaiters]);
+      if (generationJobId && typeof CancelPrintJob === 'function') {
+        CancelPrintJob(generationJobId).catch(() => {});
+      }
+      if (submission) cancelDirectSubmission(submission);
+      SetTaskbarProgress(0, 'none').catch(() => {});
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.style.pointerEvents = '';
+      }
+      if (options?.notify && hadActiveJob) {
+        if (submission?.spoolJobId) {
+          toast.info(`تم إرسال طلب إلغاء المهمة #${submission.spoolJobId} في طابور الطباعة`);
+        } else {
+          toast.info('تم إيقاف مهمة الطباعة');
+        }
+      }
+    },
+    [clearScheduledTimers, setExporting, stopPollingWaiters],
+  );
 
   const pollSpoolJob = useCallback(
     async (input: {
@@ -397,8 +438,17 @@ export function usePrintExport({
             }
             // Paper-out, offline, and similar driver states may recover in this queue.
             const warning = result.success ? undefined : spoolFailureDetail(result);
-            if (warning && warning !== lastWarning) {
-              toast.warning(`مهمة الطباعة #${jobId} بانتظار المعالجة: ${warning}`);
+            if (warning !== lastWarning) {
+              setJobStatus({
+                stage: 'spooling',
+                printerName,
+                spoolJobId: jobId,
+                detail: warning,
+                canCancelSpool: true,
+              });
+              if (warning) {
+                toast.warning(`مهمة الطباعة #${jobId} بانتظار المعالجة: ${warning}`);
+              }
             }
             lastWarning = warning;
           } catch (err) {
@@ -532,7 +582,9 @@ export function usePrintExport({
     async (effectiveMarginMM: number, onDone: () => void, options?: PrintExecuteOptions) => {
       // 🖨️ الحارس على ref فقط (RV-Print-19): حالة state للعرض، والقرار الذري هنا.
       if (isExportingRef.current) return;
+      const isPdfExport = options?.exportFormat === 'pdf' && printColorSpace !== 'CMYK';
       setExporting(true);
+      setJobStatus({ stage: 'preparing' });
       // رمز الجيل: أي نتيجة تصل بعد بدء تصدير أحدث تُتجاهل بصمت.
       const attempt = ++attemptRef.current;
       clearScheduledTimers();
@@ -749,8 +801,13 @@ export function usePrintExport({
               // للنصوص والباركود الملصقي بلا ضجيج ضغط — Go يدعم png في saveOutput
               // مع حقن pHYs جاهزاً بلا أي تعديل باك-إند.
               // CMYK يفرض TIFF (الحامل الحقيقي لفصل الأحبار؛ JPEG يبقى RGB عند المُرمِّز).
-              exportFormat:
-                printColorSpace === 'CMYK' ? 'tiff' : printOutputFormat === 'png' ? 'png' : 'jpeg',
+              exportFormat: isPdfExport
+                ? 'pdf'
+                : printColorSpace === 'CMYK'
+                  ? 'tiff'
+                  : printOutputFormat === 'png'
+                    ? 'png'
+                    : 'jpeg',
               orientation: printOrientation || 'portrait',
               cutLines,
               items,
@@ -781,6 +838,49 @@ export function usePrintExport({
 
         SetTaskbarProgress(0, 'none').catch(() => {});
 
+        // 📄 تصدير ورقة الطباعة كملف PDF بمقاسها الفيزيائي وخطوط القص المتجهة
+        if (isPdfExport) {
+          const sourceFilename = result.filePath ? basename(result.filePath) : '';
+          if (!sourceFilename || !/\.pdf$/i.test(sourceFilename)) {
+            toast.error('تعذر تحديد مسار ملف PDF الناتج');
+            return;
+          }
+          setJobStatus({ stage: 'saving' });
+          const saveAbort = new AbortController();
+          saveAbortRef.current = saveAbort;
+          try {
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const filename = `Grido_PrintSheet_${Math.round(paperWidth)}x${Math.round(paperHeight)}mm_${dateStr}.pdf`;
+            const saveRes = await downloadBlob(
+              new Blob([], { type: 'application/pdf' }),
+              filename,
+              undefined,
+              undefined,
+              sourceFilename,
+              saveAbort.signal,
+            );
+            if (attempt !== attemptRef.current) return;
+            const outcome = classifySaveResult(saveRes);
+            if (outcome === 'success') {
+              SetTaskbarProgress(100, 'normal').catch(() => {});
+              flashPending = true;
+              later(() => SetTaskbarProgress(0, 'none').catch(() => {}), 2000);
+              toast.success('تم حفظ ورقة الطباعة بصيغة PDF بنجاح');
+              setExporting(false);
+              onDone();
+            } else if (outcome === 'cancel') {
+              toast.info('تم إلغاء حفظ ملف PDF');
+            } else {
+              toast.error('تعذر حفظ ملف PDF: ' + describeError(saveRes));
+            }
+          } finally {
+            if (saveAbortRef.current === saveAbort) {
+              saveAbortRef.current = null;
+            }
+          }
+          return;
+        }
+
         // 🖨️ فضاء ألوان CMYK: يُصدَّر TIFF حقيقي عالي الدقة بفصل أحبار للمطابع
         if (printColorSpace === 'CMYK') {
           SetTaskbarProgress(100, 'normal').catch(() => {});
@@ -804,6 +904,7 @@ export function usePrintExport({
         ) {
           SetTaskbarProgress(75, 'indeterminate').catch(() => {});
           try {
+            setJobStatus({ stage: 'resolving', printerName: options?.printerName?.trim() });
             // Pin the default once; a later default change must not retarget the queue.
             const printerName =
               options?.printerName?.trim() ||
@@ -812,6 +913,7 @@ export function usePrintExport({
               ).trim();
             if (attempt !== attemptRef.current) return;
             if (!printerName) throw new Error('لم يتم تحديد طابعة ولا توجد طابعة افتراضية');
+            setJobStatus({ stage: 'resolving', printerName });
             const requestedPlan = domain.PrinterPlanRequest.createFrom({
               printerName,
               formName: options?.formName,
@@ -849,6 +951,7 @@ export function usePrintExport({
 
             const appliedPaperWidth = plan.paperWidthMM || paperWidth;
             const appliedPaperHeight = plan.paperHeightMM || paperHeight;
+            setJobStatus({ stage: 'submitting', printerName });
             const submission: DirectSubmission = {
               clientJobId: createClientPrintJobId('print-direct-'),
               printerName,
@@ -906,6 +1009,12 @@ export function usePrintExport({
             if (printRes.success) {
               const spoolJobId = submission.spoolJobId;
               if (spoolJobId && typeof PollJobStatus === 'function') {
+                setJobStatus({
+                  stage: 'spooling',
+                  printerName,
+                  spoolJobId,
+                  canCancelSpool: true,
+                });
                 toast.info(
                   `تم إرسال الورقة إلى طابعة ${printerName} (المهمة #${spoolJobId}) — جارٍ انتظار النتيجة النهائية`,
                 );
@@ -1012,6 +1121,7 @@ export function usePrintExport({
   return useMemo(
     () => ({
       isExporting,
+      jobStatus,
       setIsExporting: setExporting,
       cancelExport,
       executePrint,
@@ -1019,6 +1129,14 @@ export function usePrintExport({
       handlePrint,
       setPrintInvocation,
     }),
-    [isExporting, setExporting, cancelExport, executePrint, handlePrint, setPrintInvocation],
+    [
+      isExporting,
+      jobStatus,
+      setExporting,
+      cancelExport,
+      executePrint,
+      handlePrint,
+      setPrintInvocation,
+    ],
   );
 }

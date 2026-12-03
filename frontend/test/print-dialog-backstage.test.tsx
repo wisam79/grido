@@ -69,6 +69,7 @@ vi.mock('@bindings/grido/internal/handlers/printhandler', () => ({
     }),
   ),
   GetPrinters: vi.fn(() => Promise.resolve({ success: true, printers: [] })),
+  GetDefaultPrinterName: vi.fn(() => Promise.resolve('EPSON L805 Series')),
   OpenPrinterPreferences: vi.fn(() => Promise.resolve({ success: true })),
   // 🛑 عقد الإلغاء الجديد (C4) — يُستدعى من cancelExport في use-print-export
   CancelActivePrintJobs: vi.fn(() => Promise.resolve(undefined)),
@@ -631,6 +632,137 @@ describe('PrintDialog Backstage View Tests', () => {
           cutLineStyle: 'cropmarks',
         }),
       );
+    });
+  });
+
+  it('displays live printer plan warning before printing when driver adjusts scale or fallback', async () => {
+    const { ResolvePrinterPlan } = await import('@bindings/grido/internal/handlers/printhandler');
+    vi.mocked(ResolvePrinterPlan).mockResolvedValueOnce({
+      success: true,
+      code: 'FALLBACK',
+      appliedFormName: 'A4 Standard',
+      appliedPaperId: 9,
+      paperWidthMM: 210,
+      paperHeightMM: 297,
+      printableWidthMM: 204,
+      printableHeightMM: 291,
+      scale: 0.94,
+      fallbackReason: 'الطابعة لا تدعم الحواف الصفرية لهذا المقاس',
+    } as never);
+
+    renderWithProviders(<PrintDialog open={true} onOpenChange={vi.fn()} />);
+
+    const warning = await screen.findByTestId('printer-plan-warning');
+    expect(warning).toHaveTextContent('ستعدّل الطابعة خطة الورقة قبل الطباعة');
+    expect(warning).toHaveTextContent('A4 Standard');
+    expect(warning).toHaveTextContent('94٪');
+  });
+
+  it('displays live printer plan rejection alert when driver rejects requested media', async () => {
+    const { ResolvePrinterPlan } = await import('@bindings/grido/internal/handlers/printhandler');
+    vi.mocked(ResolvePrinterPlan).mockResolvedValueOnce({
+      success: false,
+      code: 'CUSTOM_PAPER_REJECTED',
+      error: 'الطابعة ترفض المقاس المخصص المطلوب',
+    } as never);
+
+    renderWithProviders(<PrintDialog open={true} onOpenChange={vi.fn()} />);
+
+    const alert = await screen.findByTestId('printer-plan-error');
+    expect(alert).toHaveTextContent('رفضت الطابعة إعدادات الورقة الحالية');
+    expect(alert).toHaveTextContent('الطابعة ترفض المقاس المخصص المطلوب');
+  });
+
+  it('shows active spool status bar and cancels exact spool job without closing dialog', async () => {
+    const { PrintDirect, PollJobStatus, CancelSpoolJob } =
+      await import('@bindings/grido/internal/handlers/printhandler');
+
+    vi.mocked(PrintDirect).mockResolvedValueOnce({
+      success: true,
+      jobId: 77,
+      status: 'Spooling',
+      error: '',
+    } as never);
+    vi.mocked(PollJobStatus).mockResolvedValue({
+      success: false,
+      jobId: 77,
+      status: 'OUT_OF_PAPER',
+      code: 'OUT_OF_PAPER',
+      terminal: false,
+      error: 'نفد الورق في الدرج',
+    } as never);
+
+    act(() => {
+      useEditorStore.getState().setMode('collage');
+      useEditorStore.setState({
+        slots: [{ id: 's1', cellIndex: 0, x: 0, y: 0, w: 1, h: 1, bgColor: '#224466' }],
+      });
+    });
+
+    const onOpenChange = vi.fn();
+    renderWithProviders(<PrintDialog open={true} onOpenChange={onOpenChange} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'طباعة الورقة' })).toBeEnabled();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'طباعة الورقة' }));
+    });
+
+    const statusBar = await screen.findByTestId('print-job-status-bar');
+    expect(statusBar).toHaveTextContent('المهمة #77');
+
+    const cancelJobBtn = screen.getByRole('button', { name: 'إلغاء المهمة' });
+    await act(async () => {
+      fireEvent.click(cancelJobBtn);
+    });
+
+    expect(CancelSpoolJob).toHaveBeenCalledWith('EPSON L805 Series', 77);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.queryByTestId('print-job-status-bar')).not.toBeInTheDocument();
+  });
+
+  it('shows Save PDF button in sRGB mode only and exports PDF without calling PrintDirect', async () => {
+    const { ExportPrintSheet, PrintDirect } =
+      await import('@bindings/grido/internal/handlers/printhandler');
+    vi.mocked(ExportPrintSheet).mockResolvedValueOnce({
+      success: true,
+      filePath: 'C:/Exports/print_123.pdf',
+      htmlDoc: '',
+    } as never);
+
+    act(() => {
+      useEditorStore.getState().setMode('collage');
+      useEditorStore.setState({
+        slots: [{ id: 's1', cellIndex: 0, x: 0, y: 0, w: 1, h: 1, bgColor: '#224466' }],
+      });
+    });
+
+    renderWithProviders(<PrintDialog open={true} onOpenChange={vi.fn()} />);
+
+    const pdfBtn = screen.getByRole('button', { name: 'حفظ PDF' });
+    expect(pdfBtn).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(pdfBtn);
+    });
+
+    await waitFor(() => {
+      expect(ExportPrintSheet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          exportFormat: 'pdf',
+          colorSpace: 'sRGB',
+        }),
+      );
+    });
+    expect(PrintDirect).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useEditorStore.getState().setPrintSettings({ colorSpace: 'CMYK' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'حفظ PDF' })).not.toBeInTheDocument();
     });
   });
 });

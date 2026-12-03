@@ -468,17 +468,21 @@ func (s *AssetServer) resolveSaveFilePath(w http.ResponseWriter, r *http.Request
 	}
 
 	ext := strings.ToLower(filepath.Ext(filename))
+	dialogTitle := "Save Image"
 	var filters []domain.FileFilter
 	switch ext {
 	case ".png":
 		filters = []domain.FileFilter{{DisplayName: "PNG Image (*.png)", Pattern: "*.png"}}
 	case ".tif", ".tiff":
 		filters = []domain.FileFilter{{DisplayName: "TIFF Image (*.tif;*.tiff)", Pattern: "*.tif;*.tiff"}}
+	case ".pdf":
+		dialogTitle = "Save PDF"
+		filters = []domain.FileFilter{{DisplayName: "PDF Document (*.pdf)", Pattern: "*.pdf"}}
 	default:
 		filters = []domain.FileFilter{{DisplayName: "JPEG Image (*.jpg;*.jpeg)", Pattern: "*.jpg;*.jpeg"}}
 	}
 
-	filePath, err := s.runtime.SaveFileDialog("Save Image", filename, filters)
+	filePath, err := s.runtime.SaveFileDialog(dialogTitle, filename, filters)
 	if err != nil {
 		http.Error(w, "Dialog error: "+err.Error(), http.StatusInternalServerError)
 		return "", false
@@ -687,6 +691,8 @@ func (s *AssetServer) serveLocalImage(w http.ResponseWriter, r *http.Request) {
 		contentType = "image/heic"
 	case ".jxl":
 		contentType = "image/jxl"
+	case ".pdf":
+		contentType = "application/pdf"
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
