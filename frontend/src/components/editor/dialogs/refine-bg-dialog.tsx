@@ -14,10 +14,6 @@ import {
 } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/huge-icon';
 import {
-  PaintBrush,
-  Eraser,
-  Sparkle,
-  Hand,
   MagnifyingGlassPlus,
   MagnifyingGlassMinus,
   ArrowCounterClockwise,
@@ -26,16 +22,15 @@ import {
   ArrowsInLineHorizontal,
   Eye,
   FloppyDisk,
-  PaintBucket,
 } from '@/components/ui/icons';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import {
-  previewWhite,
   previewBlack,
   previewBlue,
   previewChecker,
   previewOverlayMask,
+  previewWhite,
 } from '@/lib/canvas/canvas-colors';
 import {
   applyBrushSegment,
@@ -52,6 +47,16 @@ import { createLogger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
+import {
+  BRUSH_MAX,
+  BRUSH_MIN,
+  getRefinePreviewBgOptions,
+  isEditableTextTarget,
+  isInteractiveTarget,
+  KEY_TO_REFINE_TOOL,
+  REFINE_TOOL_ITEMS,
+} from './refine-bg-helpers';
+
 import type { RefinePreviewBg, RefineTool } from '@/lib/canvas/refine-bg-engine';
 
 const logger = createLogger('refine-bg-dialog');
@@ -64,46 +69,6 @@ interface RefineBgDialogProps {
     newImageSrc: string,
     isActive?: () => boolean,
   ) => void | boolean | Promise<void | boolean>;
-}
-
-const TOOL_ITEMS: {
-  id: RefineTool;
-  label: string;
-  shortcut: string;
-  icon: typeof Eraser;
-}[] = [
-  { id: 'erase', label: 'ممحاة', shortcut: 'E', icon: Eraser },
-  { id: 'restore', label: 'استرجاع', shortcut: 'R', icon: PaintBrush },
-  { id: 'defringe', label: 'تشذيب الحواف', shortcut: 'D', icon: PaintBucket },
-  { id: 'magic', label: 'تحديد ذكي', shortcut: 'W', icon: Sparkle },
-  { id: 'pan', label: 'تحريك', shortcut: 'H', icon: Hand },
-];
-
-const KEY_TO_TOOL: Record<string, RefineTool> = {
-  e: 'erase',
-  r: 'restore',
-  d: 'defringe',
-  w: 'magic',
-  h: 'pan',
-};
-
-const BRUSH_MIN = 4;
-const BRUSH_MAX = 150;
-
-function isEditableTextTarget(target: HTMLElement | null): boolean {
-  return (
-    target?.tagName === 'INPUT' ||
-    target?.tagName === 'TEXTAREA' ||
-    target?.tagName === 'SELECT' ||
-    Boolean(target?.isContentEditable)
-  );
-}
-
-function isInteractiveTarget(target: HTMLElement | null): boolean {
-  return (
-    isEditableTextTarget(target) ||
-    Boolean(target?.closest?.('button, a, [role="combobox"], [role="slider"], [role="switch"]'))
-  );
 }
 
 export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBgDialogProps) {
@@ -378,7 +343,7 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
         return;
       }
 
-      const mappedTool = KEY_TO_TOOL[e.key.toLowerCase()];
+      const mappedTool = KEY_TO_REFINE_TOOL[e.key.toLowerCase()];
       if (mappedTool) {
         e.preventDefault();
         e.stopPropagation();
@@ -824,7 +789,7 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
           >
             <div className="space-y-1.5">
               <span className="text-xs font-bold text-muted-foreground block mb-1.5">الأداة</span>
-              {TOOL_ITEMS.map((item) => {
+              {REFINE_TOOL_ITEMS.map((item) => {
                 const IconComp = item.icon;
                 const active = tool === item.id;
                 return (
@@ -865,21 +830,7 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
             <div className="space-y-2 bg-background p-3 rounded-md border border-border/40">
               <span className="text-xs font-bold text-foreground/80 block">خلفية المعاينة</span>
               <div className="grid grid-cols-5 gap-1.5">
-                {[
-                  {
-                    id: 'checker' as const,
-                    label: 'شفاف',
-                    bg: `repeating-conic-gradient(${previewChecker()} 0% 25%, transparent 0% 50%)`,
-                  },
-                  { id: 'white' as const, label: 'أبيض', bg: previewWhite() },
-                  { id: 'black' as const, label: 'أسود', bg: previewBlack() },
-                  { id: 'blue' as const, label: 'أزرق', bg: previewBlue() },
-                  {
-                    id: 'overlay' as const,
-                    label: 'قناع أحمر',
-                    bg: previewOverlayMask(),
-                  },
-                ].map((item) => (
+                {getRefinePreviewBgOptions().map((item) => (
                   <button
                     key={item.id}
                     type="button"

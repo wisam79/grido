@@ -52,69 +52,19 @@ import {
   OpenPrinterPreferences,
   GetSupportedPapers,
 } from '../../../../wailsjs/go/handlers/PrintHandler';
+import {
+  getDriverPaperKey,
+  getPrintActionBusyLabel,
+  getPrintJobLabel,
+  readStoredPrinter,
+  storePrinter,
+} from '../print/print-dialog-helpers';
 import { SheetPreview } from '../print/print-preview';
 import { usePrintExport, type PrintJobStatus } from '../print/use-print-export';
 import { usePrinterPlan } from '../print/use-printer-plan';
 import type { SupportedPaperInfo } from '@bindings/grido/internal/core/domain';
 
 const logger = createLogger('print-dialog');
-
-function getPrintJobLabel(status: PrintJobStatus): string {
-  switch (status.stage) {
-    case 'resolving':
-      return 'جاري التحقق من خطة الطابعة ...';
-    case 'submitting':
-      return status.printerName
-        ? `جاري الإرسال إلى ${status.printerName} ...`
-        : 'جاري الإرسال إلى الطابعة ...';
-    case 'spooling':
-      return status.spoolJobId
-        ? `جاري الطباعة — المهمة #${status.spoolJobId}`
-        : 'جاري المتابعة في طابور الطباعة ...';
-    case 'saving':
-      return 'جاري حفظ ملف PDF ...';
-    default:
-      return 'جاري تجهيز ورقة الطباعة ...';
-  }
-}
-
-function getPrintActionBusyLabel(status: PrintJobStatus): string {
-  switch (status.stage) {
-    case 'resolving':
-      return 'جاري التحقق ...';
-    case 'submitting':
-      return 'جاري الإرسال ...';
-    case 'spooling':
-      return 'جاري الطباعة ...';
-    case 'saving':
-      return 'جاري الحفظ ...';
-    default:
-      return 'جاري التجهيز ...';
-  }
-}
-
-/** مفتاح حفظ الطابعة المختارة بين الجلسات (هدف «الخصائص» والطباعة المباشرة). */
-const PRINT_PRINTER_STORAGE_KEY = 'grido-print-selected-printer';
-
-function readStoredPrinter(): string {
-  try {
-    return localStorage.getItem(PRINT_PRINTER_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function storePrinter(name: string): void {
-  try {
-    localStorage.setItem(PRINT_PRINTER_STORAGE_KEY, name);
-  } catch {
-    /* التخزين غير متاح — لا نُفشل الاختيار */
-  }
-}
-
-function getDriverPaperKey(p: SupportedPaperInfo): string {
-  return `driver:${p.id}:${p.name}`;
-}
 
 interface PrintDialogProps {
   open: boolean;
