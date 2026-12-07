@@ -361,4 +361,36 @@ describe('LayersList Component Tests', () => {
     renderWithProviders(<LayersList typeFilter="text" />);
     expect(screen.getByText('الفلتر الحالي: نصوص')).toBeInTheDocument();
   });
+
+  it('displays physical millimeter dimensions in comfortable image sub-label and updates with canvas size', () => {
+    useEditorStore.setState((s) => ({
+      canvasWidth: 2480,
+      canvasHeight: 3508,
+      printSettings: { ...s.printSettings, dpi: 300 },
+      elements: [
+        {
+          id: 'el-mm',
+          type: 'image',
+          x: 0.1,
+          y: 0.1,
+          width: 0.5,
+          height: 0.25,
+          rotation: 0,
+          opacity: 1,
+          imageSrc: 'test.jpg',
+          visible: true,
+          locked: false,
+          zIndex: 1,
+        },
+      ],
+    }));
+
+    renderWithProviders(<LayersList standalone density="comfortable" />);
+    expect(screen.getByText('صورة · 105×74 mm')).toBeInTheDocument();
+
+    act(() => {
+      useEditorStore.setState({ canvasWidth: 1240, canvasHeight: 1754 });
+    });
+    expect(screen.getByText('صورة · 52×37 mm')).toBeInTheDocument();
+  });
 });

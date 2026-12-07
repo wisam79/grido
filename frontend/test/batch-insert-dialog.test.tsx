@@ -126,4 +126,72 @@ describe('BatchInsertDialog Component Tests', () => {
       expect(useEditorStore.getState().elements.length).toBe(2);
     });
   });
+
+  it('converts mm gap and margin into pixels and exposes accessible card and layout buttons', async () => {
+    useEditorStore.setState((s) => ({
+      canvasWidth: 2480,
+      canvasHeight: 3508,
+      printSettings: { ...s.printSettings, dpi: 300 },
+    }));
+    const addSpy = vi.spyOn(useEditorStore.getState(), 'addImageElementsBatch');
+    const onOpenChange = vi.fn();
+
+    try {
+      renderWithProviders(
+        <BatchInsertDialog
+          open={true}
+          onOpenChange={onOpenChange}
+          initialImages={['one.png', 'two.png']}
+        />,
+      );
+
+      await screen.findByText('صورة 1');
+
+      const gridBtn = screen.getByRole('button', { name: 'شبكة منتظمة' });
+      const cascadeBtn = screen.getByRole('button', { name: 'تتالي درجي' });
+      expect(gridBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(cascadeBtn).toHaveAttribute('aria-pressed', 'false');
+
+      fireEvent.click(cascadeBtn);
+      expect(gridBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(cascadeBtn).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(gridBtn);
+
+      const gapInput = screen.getByRole('textbox', { name: 'قيمة المسافة البينية' });
+      const marginInput = screen.getByRole('textbox', { name: 'قيمة الهوامش' });
+      fireEvent.focus(gapInput);
+      fireEvent.change(gapInput, { target: { value: '5' } });
+      fireEvent.keyDown(gapInput, { key: 'Enter' });
+
+      fireEvent.focus(marginInput);
+      fireEvent.change(marginInput, { target: { value: '10' } });
+      fireEvent.keyDown(marginInput, { key: 'Enter' });
+
+      const decBtn = screen.getByRole('button', { name: 'تقليل نسخ صورة 1' });
+      const incBtn = screen.getByRole('button', { name: 'زيادة نسخ صورة 1' });
+      expect(decBtn).toBeDisabled();
+      fireEvent.click(incBtn);
+      expect(decBtn).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'إزالة صورة 2' }));
+      expect(screen.queryByText('صورة 2')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'إدراج' }));
+
+      await waitFor(() => {
+        expect(addSpy).toHaveBeenCalledWith(
+          [
+            { src: 'one.png', aspectRatio: 1.5 },
+            { src: 'one.png', aspectRatio: 1.5 },
+          ],
+          expect.objectContaining({
+            layoutMode: 'grid',
+            gapPx: 59,
+            marginPx: 118,
+          }),
+        );
+      });
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
 });

@@ -29,10 +29,12 @@ import {
   resolveBatchImageAspectRatios,
 } from '@/lib/canvas/image-dimensions';
 import { getThumbnailSrc } from '@/lib/canvas/thumbnail-src';
+import { mmToPx } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { getDocumentSession } from '@/lib/io/document-session';
 import { openImageFileDialog, openDirectoryImageDialog } from '@/lib/io/file-dialog-utils';
 import { createLogger } from '@/lib/logger';
+import { getEffectiveDpi } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { wailsIsDesktop } from '@/lib/wails-env';
 
@@ -51,7 +53,6 @@ interface QueuedImage {
   src: string;
   aspectRatio: number;
   copies: number;
-  name?: string;
 }
 
 export function BatchInsertDialog({
@@ -88,8 +89,8 @@ export function BatchInsertDialog({
   // Layout settings
   const [layoutMode, setLayoutMode] = useState<'grid' | 'cascade' | 'collage'>('grid');
   const [columns, setColumns] = useState<number>(0); // 0 = Auto
-  const [gapPx, setGapPx] = useState<number>(24);
-  const [marginPx, setMarginPx] = useState<number>(40);
+  const [gapMm, setGapMm] = useState<number>(2);
+  const [marginMm, setMarginMm] = useState<number>(4);
   const [centerLastRow, setCenterLastRow] = useState<boolean>(true);
 
   const mode = useEditorStore((state) => state.mode);
@@ -330,11 +331,16 @@ export function BatchInsertDialog({
         }
       } else {
         // Canvas freeform / grid insertion
+        const effectiveDpi = getEffectiveDpi(
+          live.canvasWidth,
+          live.canvasHeight,
+          live.printSettings?.dpi ?? 300,
+        );
         live.addImageElementsBatch(expandedItems, {
           layoutMode: layoutMode === 'cascade' ? 'cascade' : 'grid',
           columns: columns > 0 ? columns : undefined,
-          gapPx,
-          marginPx,
+          gapPx: Math.round(mmToPx(gapMm, effectiveDpi)),
+          marginPx: Math.round(mmToPx(marginMm, effectiveDpi)),
           centerLastRow,
         });
         toast.success(`تم إدراج ${expandedItems.length} صورة`);
@@ -359,6 +365,7 @@ export function BatchInsertDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
+        aria-describedby={undefined}
         className="w-[96vw] sm:max-w-[860px] max-h-[90vh] flex flex-col p-0 overflow-hidden bg-card border border-border/80 dark:border-white/10 rounded-xl shadow-fluent-16 font-cairo fluent-specular fluent-acrylic transition-colors duration-150 gap-0"
         dir="rtl"
       >
@@ -503,7 +510,7 @@ export function BatchInsertDialog({
                     <div className="w-14 h-14 rounded-lg overflow-hidden bg-muted shrink-0 border border-border/40 relative flex items-center justify-center">
                       <img
                         src={getThumbnailSrc(img.src, 128)}
-                        alt={img.name ? `صورة ${img.name}` : `صورة ${idx + 1}`}
+                        alt={`صورة ${idx + 1}`}
                         className="w-full h-full object-cover"
                         loading="lazy"
                         decoding="async"
@@ -528,6 +535,8 @@ export function BatchInsertDialog({
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={`إزالة صورة ${idx + 1}`}
+                          title="إزالة"
                           onClick={() => handleRemoveImage(img.id)}
                           className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md"
                         >
@@ -541,6 +550,7 @@ export function BatchInsertDialog({
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label={`تقليل نسخ صورة ${idx + 1}`}
                             disabled={img.copies <= 1}
                             onClick={() => handleUpdateCopies(img.id, -1)}
                             className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
@@ -553,6 +563,7 @@ export function BatchInsertDialog({
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label={`زيادة نسخ صورة ${idx + 1}`}
                             onClick={() => handleUpdateCopies(img.id, 1)}
                             className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
                           >
@@ -587,6 +598,7 @@ export function BatchInsertDialog({
                       type="button"
                       variant={layoutMode === 'grid' ? 'default' : 'outline'}
                       size="sm"
+                      aria-pressed={layoutMode === 'grid'}
                       onClick={() => setLayoutMode('grid')}
                       className={cn(
                         'h-8 rounded-md text-xs font-semibold gap-1.5 cursor-pointer transition-colors border-border/60',
@@ -603,6 +615,7 @@ export function BatchInsertDialog({
                       type="button"
                       variant={layoutMode === 'cascade' ? 'default' : 'outline'}
                       size="sm"
+                      aria-pressed={layoutMode === 'cascade'}
                       onClick={() => setLayoutMode('cascade')}
                       className={cn(
                         'h-8 rounded-md text-xs font-semibold gap-1.5 cursor-pointer transition-colors border-border/60',
@@ -627,6 +640,7 @@ export function BatchInsertDialog({
                         min={0}
                         max={8}
                         step={1}
+                        defaultValue={0}
                         valueFormatter={(val) => (val === 0 ? 'تلقائي ذكي' : `${val} أعمدة`)}
                         onChange={(val) => setColumns(val)}
                       />
@@ -642,26 +656,28 @@ export function BatchInsertDialog({
                     {/* Spacing / Gap */}
                     <div className="space-y-2 pt-1 border-t border-border/30">
                       <FluentSliderField
-                        label="المسافة البينية (Gap)"
-                        value={gapPx}
+                        label="المسافة البينية"
+                        value={gapMm}
                         min={0}
-                        max={80}
-                        step={4}
-                        unit="px"
-                        onChange={(val) => setGapPx(val)}
+                        max={20}
+                        step={0.5}
+                        unit="mm"
+                        defaultValue={2}
+                        onChange={(val) => setGapMm(val)}
                       />
                     </div>
 
                     {/* Margin */}
                     <div className="space-y-2 pt-1 border-t border-border/30">
                       <FluentSliderField
-                        label="الهوامش (Margin)"
-                        value={marginPx}
+                        label="الهوامش"
+                        value={marginMm}
                         min={0}
-                        max={120}
-                        step={5}
-                        unit="px"
-                        onChange={(val) => setMarginPx(val)}
+                        max={30}
+                        step={1}
+                        unit="mm"
+                        defaultValue={4}
+                        onChange={(val) => setMarginMm(val)}
                       />
                     </div>
 

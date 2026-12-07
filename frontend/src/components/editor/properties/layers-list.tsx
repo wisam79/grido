@@ -54,8 +54,10 @@ import {
 } from '@/components/ui/icons';
 import { isSvgImageSource } from '@/lib/canvas/svg-logo';
 import { getThumbnailSrc } from '@/lib/canvas/thumbnail-src';
+import { pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { buildElementLayerMovePatches, getReorderableLayerIds } from '@/lib/selection-properties';
+import { getEffectiveDpi } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 
 import type { CanvasElement } from '@/lib/editor-store';
@@ -79,6 +81,9 @@ interface SortableLayerItemProps {
   isSelected: boolean;
   isRenaming: boolean;
   density: LayerDensity;
+  canvasWidth: number;
+  canvasHeight: number;
+  dpi: number;
   reorderDisabled: boolean;
   toggleVisibility: (el: CanvasElement, e: React.MouseEvent) => void;
   toggleLock: (el: CanvasElement, e: React.MouseEvent) => void;
@@ -118,13 +123,20 @@ function getLayerLabel(el: CanvasElement, layerNumber: number): string {
   return map[shape] ?? `شكل ${n}`;
 }
 
-function getLayerSubLabel(el: CanvasElement): string {
+function getLayerSubLabel(
+  el: CanvasElement,
+  canvasWidth: number,
+  canvasHeight: number,
+  dpi: number,
+): string {
   if (el.type === 'image') {
     if (el.stickerSource) return 'ملصق';
     if (isSvgImageSource(el.imageSrc)) return 'شعار SVG';
-    const w = Math.round(el.width * 100);
-    const h = Math.round(el.height * 100);
-    return `صورة · ${w}×${h}`;
+    const safeW = canvasWidth > 0 ? canvasWidth : 2480;
+    const safeH = canvasHeight > 0 ? canvasHeight : 3508;
+    const wMm = Math.round(pxToMm(el.width * safeW, dpi));
+    const hMm = Math.round(pxToMm(el.height * safeH, dpi));
+    return `صورة · ${wMm}×${hMm} mm`;
   }
   if (el.type === 'text') {
     const fam = (el as TextElement).fontFamily?.split(',')[0]?.trim() || 'نص';
@@ -144,11 +156,17 @@ function getLayerSubLabel(el: CanvasElement): string {
   return shapeName[shape] ?? 'شكل';
 }
 
-function matchesSearch(el: CanvasElement, query: string): boolean {
+function matchesSearch(
+  el: CanvasElement,
+  query: string,
+  canvasWidth: number,
+  canvasHeight: number,
+  dpi: number,
+): boolean {
   if (!query.trim()) return true;
   const q = query.trim().toLowerCase();
   const label = getLayerLabel(el, 0).toLowerCase();
-  const sub = getLayerSubLabel(el).toLowerCase();
+  const sub = getLayerSubLabel(el, canvasWidth, canvasHeight, dpi).toLowerCase();
   const typeLabel = el.type === 'image' ? 'صورة' : el.type === 'text' ? 'نص' : 'شكل';
   return (
     label.includes(q) || sub.includes(q) || typeLabel.includes(q) || el.id.toLowerCase().includes(q)
@@ -169,6 +187,9 @@ const SortableLayerItem = React.memo(
     isSelected,
     isRenaming,
     density,
+    canvasWidth,
+    canvasHeight,
+    dpi,
     reorderDisabled,
     toggleVisibility,
     toggleLock,
@@ -281,7 +302,7 @@ const SortableLayerItem = React.memo(
         </span>
         {isComfortable && (
           <span className="truncate text-mini leading-none text-muted-foreground font-medium">
-            {getLayerSubLabel(el)}
+            {getLayerSubLabel(el, canvasWidth, canvasHeight, dpi)}
             {isGrouped && ' · مجمّعة'}
           </span>
         )}
@@ -542,6 +563,9 @@ const SortableLayerItem = React.memo(
     prev.isRenaming === next.isRenaming &&
     prev.layerNumber === next.layerNumber &&
     prev.density === next.density &&
+    prev.canvasWidth === next.canvasWidth &&
+    prev.canvasHeight === next.canvasHeight &&
+    prev.dpi === next.dpi &&
     prev.reorderDisabled === next.reorderDisabled &&
     prev.el.id === next.el.id &&
     prev.el.type === next.el.type &&
@@ -583,6 +607,9 @@ export function LayersList({
 }: LayersListProps = {}) {
   const {
     elements,
+    canvasWidth,
+    canvasHeight,
+    storedDpi,
     selectedId: _selectedId,
     selectedIds,
     selectElement,
@@ -600,6 +627,9 @@ export function LayersList({
   } = useEditorStore(
     useShallow((state) => ({
       elements: state.elements,
+      canvasWidth: state.canvasWidth,
+      canvasHeight: state.canvasHeight,
+      storedDpi: state.printSettings?.dpi ?? 300,
       selectedId: state.selectedId,
       selectedIds: state.selectedIds,
       selectElement: state.selectElement,
@@ -616,6 +646,7 @@ export function LayersList({
       toggleElementSelection: state.toggleElementSelection,
     })),
   );
+  const effectiveDpi = getEffectiveDpi(canvasWidth, canvasHeight, storedDpi);
 
   const [expanded, setExpanded] = useState(true);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -634,8 +665,12 @@ export function LayersList({
 
   const filtered = useMemo(() => {
     if (!isFiltered) return sorted;
-    return sorted.filter((el) => matchesSearch(el, searchQuery) && matchesFilter(el, typeFilter));
-  }, [sorted, searchQuery, typeFilter, isFiltered]);
+    return sorted.filter(
+      (el) =>
+        matchesSearch(el, searchQuery, canvasWidth, canvasHeight, effectiveDpi) &&
+        matchesFilter(el, typeFilter),
+    );
+  }, [sorted, searchQuery, typeFilter, isFiltered, canvasWidth, canvasHeight, effectiveDpi]);
 
   const toggleVisibility = useCallback(
     (el: CanvasElement, e: React.MouseEvent) => {
@@ -815,6 +850,9 @@ export function LayersList({
               isSelected={selectedIdSet.has(el.id)}
               isRenaming={renamingId === el.id}
               density={density}
+              canvasWidth={canvasWidth}
+              canvasHeight={canvasHeight}
+              dpi={effectiveDpi}
               reorderDisabled={isFiltered || !reorderableLayerIds.has(el.id)}
               toggleVisibility={toggleVisibility}
               toggleLock={toggleLock}
