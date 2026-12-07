@@ -597,10 +597,10 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="w-[calc(100%-2rem)] sm:max-w-lg font-cairo rounded-xl border border-border bg-card p-4 sm:p-5"
+        className="w-[calc(100%-2rem)] sm:max-w-lg max-h-[90vh] flex flex-col overflow-hidden font-cairo rounded-xl border border-border bg-card p-4 sm:p-5"
         dir="rtl"
       >
-        <DialogHeader className="border-b border-border/40 pb-3">
+        <DialogHeader className="border-b border-border/40 pb-3 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="min-w-0">
@@ -614,7 +614,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           </div>
         </DialogHeader>
 
-        <div className="space-y-4 py-1">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pe-1 space-y-4 py-1">
           <div>
             <Label
               id="export-colorspace-label"
@@ -623,7 +623,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               فضاء الألوان
             </Label>
             <div
-              role="radiogroup"
+              role="group"
               aria-labelledby="export-colorspace-label"
               className="grid grid-cols-2 gap-2"
             >
@@ -650,7 +650,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               صيغة الملف
             </Label>
             <div
-              role="radiogroup"
+              role="group"
               aria-labelledby="export-format-label"
               className={`grid gap-2 ${colorSpace === 'rgb' ? 'grid-cols-3' : 'grid-cols-1'}`}
             >
@@ -708,6 +708,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                 max={100}
                 step={5}
                 unit="%"
+                defaultValue={95}
                 onChange={setQuality}
               />
             </div>
@@ -759,11 +760,13 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                   ? (((canvasWidth * canvasHeight * 4) / 1024 / 1024) * 1.0).toFixed(1)
                   : format === 'png'
                     ? (((canvasWidth * canvasHeight * 4) / 1024 / 1024) * 0.6).toFixed(1)
-                    : (
-                        ((canvasWidth * canvasHeight * 3) / 1024 / 1024) *
-                        0.35 *
-                        (quality / 100)
-                      ).toFixed(1)}{' '}
+                    : format === 'pdf'
+                      ? (((canvasWidth * canvasHeight * 3) / 1024 / 1024) * 0.45).toFixed(1)
+                      : (
+                          ((canvasWidth * canvasHeight * 3) / 1024 / 1024) *
+                          0.35 *
+                          (quality / 100)
+                        ).toFixed(1)}{' '}
                 MB
               </span>
             </div>
@@ -799,6 +802,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                     max={MAX_BLEED_MM}
                     step={1}
                     unit="mm"
+                    defaultValue={0}
                     onChange={setBleedMM}
                   />
                   <FluentSettingRow
@@ -865,7 +869,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           </p>
         )}
 
-        <DialogFooter className="gap-2 border-t border-border/60 pt-3">
+        <DialogFooter className="gap-2 border-t border-border/60 pt-3 shrink-0">
           <Button
             variant="outline"
             onClick={() => handleOpenChange(false)}

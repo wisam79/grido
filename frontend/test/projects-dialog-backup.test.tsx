@@ -270,12 +270,22 @@ describe('ProjectsDialog list states and fetch ownership', () => {
       { id: 'p-col', name: 'شبكة صور', mode: 'collage', updatedAt: '2026-12-02T10:00:00Z' },
     ] as unknown as Awaited<ReturnType<typeof GetAllProjects>>);
 
+    useEditorStore.getState().markProjectSaved('p-free', 'تصميم حر');
     render(<ProjectsDialog open onOpenChange={vi.fn()} defaultTab="list" />);
     await screen.findByRole('button', { name: 'فتح المشروع تصميم حر' });
     expect(screen.getByText('تعديل حر')).toBeInTheDocument();
     expect(screen.getByText('كولاج')).toBeInTheDocument();
+    expect(screen.getByText('الحالي')).toBeInTheDocument();
     expect(screen.queryByText('صورة مفردة')).not.toBeInTheDocument();
     expect(screen.queryByText('كولاج مجمع')).not.toBeInTheDocument();
+
+    const dateSortBtn = screen.getByRole('button', { name: 'ترتيب بالتاريخ' });
+    const nameSortBtn = screen.getByRole('button', { name: 'ترتيب أبجدي' });
+    expect(dateSortBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(nameSortBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(nameSortBtn);
+    expect(dateSortBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(nameSortBtn).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('shows a refresh error instead of exposing stale list actions', async () => {

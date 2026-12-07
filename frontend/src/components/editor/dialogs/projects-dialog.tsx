@@ -52,7 +52,8 @@ import {
 } from '@/lib/io/project-serializer';
 import { createLogger } from '@/lib/logger';
 import { captureHistoryEntry } from '@/lib/store/history-snapshot';
-import { uid } from '@/lib/utils';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
+import { cn, uid } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import {
@@ -125,6 +126,7 @@ export function ProjectsDialog({
   const isControlled = open !== undefined;
   const isOpen = isControlled ? open : internalOpen;
   const setIsOpen = isControlled ? onOpenChange : setInternalOpen;
+  const activeProjectId = useEditorStore((s) => s.projectId);
 
   const [activeTab, setActiveTab] = useState<ProjectTab>(defaultTab);
   const [projectName, setProjectName] = useState('');
@@ -514,10 +516,10 @@ export function ProjectsDialog({
         <DialogContent
           showCloseButton={false}
           aria-describedby={undefined}
-          className="sm:max-w-[520px] bg-card border border-border/80 dark:border-white/10 shadow-fluent-16 rounded-xl p-5 sm:p-6 font-cairo fluent-specular"
+          className="sm:max-w-[520px] max-h-[88vh] flex flex-col overflow-hidden bg-card border border-border/80 dark:border-white/10 shadow-fluent-16 rounded-xl p-5 sm:p-6 font-cairo fluent-specular"
           dir="rtl"
         >
-          <DialogHeader className="border-b border-border/40 pb-3">
+          <DialogHeader className="border-b border-border/40 pb-3 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <DialogTitle className="text-foreground font-cairo text-base font-bold">
@@ -532,7 +534,7 @@ export function ProjectsDialog({
               `FluentSegmentedControl` يُخرج role="tab" خاصاً به — فـ `aria-controls`
               غير موجود على الأزرار و`aria-labelledby` على اللوح يشير لمعرّف غير
               موجود. صار الرأس tablist حقيقياً وكل لوح `role="tabpanel"` مربوط. */}
-          <div className="w-full mt-4 font-cairo">
+          <div className="w-full mt-4 font-cairo flex-1 min-h-0 flex flex-col">
             <FluentSegmentedControl<ProjectTab>
               layoutId="projects-dialog-tabs"
               idPrefix="projects-tabs"
@@ -574,7 +576,7 @@ export function ProjectsDialog({
                 role="tabpanel"
                 id="projects-tabs-content-save"
                 aria-labelledby="projects-tabs-trigger-save"
-                className="space-y-4 py-2"
+                className="space-y-4 py-2 min-h-[260px]"
               >
                 <div className="space-y-2">
                   <Label htmlFor="proj-name" className="text-xs font-semibold">
@@ -615,16 +617,16 @@ export function ProjectsDialog({
                 role="tabpanel"
                 id="projects-tabs-content-list"
                 aria-labelledby="projects-tabs-trigger-list"
-                className="space-y-3 py-1"
+                className="space-y-3 py-1 min-h-[260px]"
               >
                 {/* شريط البحث والفرز */}
                 <div className="flex gap-2 items-center">
                   <div className="relative flex-1">
-                    <MagnifyingGlass className="absolute right-2.5 top-2 text-muted-foreground w-4 h-4 shrink-0" />
+                    <MagnifyingGlass className="absolute start-2.5 top-2 text-muted-foreground w-4 h-4 shrink-0" />
                     <Input
                       aria-label="بحث في المشاريع"
                       placeholder="بحث في المشاريع..."
-                      className="pr-8 h-8 text-xs rounded-md"
+                      className="ps-8 h-8 text-xs rounded-md"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                     />
@@ -633,7 +635,15 @@ export function ProjectsDialog({
                     <button
                       type="button"
                       onClick={() => setSortBy(sortBy === 'date_desc' ? 'date_asc' : 'date_desc')}
-                      className={`h-7 px-2.5 flex items-center justify-center rounded-md text-xs transition-colors cursor-pointer ${sortBy.startsWith('date') ? 'bg-background shadow-2xs text-primary font-bold' : 'text-muted-foreground hover:text-foreground'}`}
+                      aria-label="ترتيب بالتاريخ"
+                      aria-pressed={sortBy.startsWith('date')}
+                      className={cn(
+                        'h-7 px-2.5 flex items-center justify-center rounded-md text-xs transition-colors cursor-pointer',
+                        FOCUS_RING,
+                        sortBy.startsWith('date')
+                          ? 'bg-background shadow-2xs text-primary font-bold'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
                       title="ترتيب بالتاريخ"
                     >
                       <Calendar
@@ -644,7 +654,15 @@ export function ProjectsDialog({
                     <button
                       type="button"
                       onClick={() => setSortBy('name_asc')}
-                      className={`h-7 px-2.5 flex items-center justify-center rounded-md text-xs transition-colors cursor-pointer ${sortBy.startsWith('name') ? 'bg-background shadow-2xs text-primary font-bold' : 'text-muted-foreground hover:text-foreground'}`}
+                      aria-label="ترتيب أبجدي"
+                      aria-pressed={sortBy.startsWith('name')}
+                      className={cn(
+                        'h-7 px-2.5 flex items-center justify-center rounded-md text-xs transition-colors cursor-pointer',
+                        FOCUS_RING,
+                        sortBy.startsWith('name')
+                          ? 'bg-background shadow-2xs text-primary font-bold'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
                       title="ترتيب أبجدي"
                     >
                       <ArrowsDownUp
@@ -719,7 +737,12 @@ export function ProjectsDialog({
                                     weight="fill"
                                   />
                                 )}
-                                {project.name}
+                                <span className="truncate">{project.name}</span>
+                                {activeProjectId === project.id && (
+                                  <span className="bg-muted text-muted-foreground border border-border/60 px-1.5 py-0.5 rounded-md text-micro font-medium shrink-0">
+                                    الحالي
+                                  </span>
+                                )}
                               </h4>
                               <div className="flex items-center gap-3 text-micro text-muted-foreground">
                                 <span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-md font-semibold">
@@ -776,7 +799,7 @@ export function ProjectsDialog({
                 role="tabpanel"
                 id="projects-tabs-content-backup"
                 aria-labelledby="projects-tabs-trigger-backup"
-                className="space-y-4 py-2"
+                className="space-y-4 py-2 min-h-[260px]"
               >
                 <div className="space-y-3">
                   {operation && (

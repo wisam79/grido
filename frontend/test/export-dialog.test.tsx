@@ -761,5 +761,16 @@ describe('ExportDialog Component Tests', () => {
       expect(toast.success).toHaveBeenCalledWith('تم تصدير ملف PDF بنجاح');
       expect(handleOpenChange).toHaveBeenCalledWith(false);
     });
+
+    it('uses semantic group containers and accurate PDF size estimation without falling into JPG quality math', () => {
+      renderWithProviders(<ExportDialog open={true} onOpenChange={vi.fn()} />);
+      const groups = screen.getAllByRole('group');
+      expect(groups).toHaveLength(2);
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText('PDF'));
+      expect(screen.getByText('PDF').closest('button')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('11.2 MB')).toBeInTheDocument();
+    });
   });
 });
