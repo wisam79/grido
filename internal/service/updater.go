@@ -245,6 +245,11 @@ func (u *UpdaterService) CheckForUpdate() (*UpdateInfo, error) {
 			}
 		}
 	}
+	if signature == "" {
+		if text, fetchErr := fetchTextAsset(client, "https://grido.cloud-ip.cc/api/signature"); fetchErr == nil {
+			signature = firstSignatureLine(text)
+		}
+	}
 
 	latestTag := strings.TrimPrefix(ghRelease.TagName, "v")
 	currentTag := strings.TrimPrefix(AppVersion, "v")

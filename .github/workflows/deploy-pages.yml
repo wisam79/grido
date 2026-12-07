@@ -56,27 +56,68 @@ jobs:
       - name: Host static API endpoints and installer for clients
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
         run: |
+          set -euo pipefail
           mkdir -p admin-web/dist/api
           # 1. Provide /api/version statically from GitHub Releases API
-          gh api repos/${{ github.repository }}/releases/latest > admin-web/dist/api/version || true
+          gh api repos/${{ github.repository }}/releases/latest > admin-web/dist/api/version
+          LATEST_TAG=$(jq -r '.tag_name // empty' admin-web/dist/api/version)
+          if [ -z "$LATEST_TAG" ]; then
+            echo "::error::Failed to resolve latest release tag_name from GitHub Releases API"
+            exit 1
+          fi
 
           # 2. Provide /api/download statically for legacy and modern desktop clients
-          gh release download --pattern "GridoStudio-installer.exe" --dir admin-web/dist/api --clobber || true
+          gh release download "$LATEST_TAG" --pattern "GridoStudio-installer.exe" --dir admin-web/dist/api --clobber || true
           if [ -f admin-web/dist/api/GridoStudio-installer.exe ]; then
             cp admin-web/dist/api/GridoStudio-installer.exe admin-web/dist/api/download
             cp admin-web/dist/api/GridoStudio-installer.exe admin-web/dist/GridoStudio-installer.exe
           fi
 
           # 3. Host checksums and inject sha256 into /api/version for secure verification
-          gh release download --pattern "grido-checksums.txt" --dir admin-web/dist/api --clobber || true
+          gh release download "$LATEST_TAG" --pattern "grido-checksums.txt" --dir admin-web/dist/api --clobber || true
           if [ -f admin-web/dist/api/grido-checksums.txt ]; then
             cp admin-web/dist/api/grido-checksums.txt admin-web/dist/api/checksums
             cp admin-web/dist/api/grido-checksums.txt admin-web/dist/grido-checksums.txt
-            INSTALLER_HASH=$(grep -i "installer" admin-web/dist/api/grido-checksums.txt | head -n 1 | awk '{print $1}')
+            INSTALLER_HASH=$(tr -d '\r' < admin-web/dist/api/grido-checksums.txt | awk 'tolower($0) ~ /installer|setup/ && !found { print tolower($1); found=1 }')
             if [ -n "$INSTALLER_HASH" ]; then
               jq --arg hash "$INSTALLER_HASH" '. + {sha256: $hash}' admin-web/dist/api/version > admin-web/dist/api/version.tmp && mv admin-web/dist/api/version.tmp admin-web/dist/api/version
             fi
+          fi
+
+          # 4. Host Ed25519 signature and inject signature into /api/version (fail-closed if UPDATER_PUBLIC_KEY is set)
+          gh release download "$LATEST_TAG" --pattern "grido-checksums.txt.sig" --dir admin-web/dist/api --clobber || true
+          if [ -f admin-web/dist/api/grido-checksums.txt.sig ]; then
+            cp admin-web/dist/api/grido-checksums.txt.sig admin-web/dist/api/signature
+            cp admin-web/dist/api/grido-checksums.txt.sig admin-web/dist/grido-checksums.txt.sig
+            INSTALLER_SIG=$(tr -d '\r' < admin-web/dist/api/grido-checksums.txt.sig | awk '{ gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 != "" && substr($0,1,1) != "#" && !found) { print $0; found=1 } }')
+            if [ -n "$INSTALLER_SIG" ]; then
+              jq --arg sig "$INSTALLER_SIG" '. + {signature: $sig}' admin-web/dist/api/version > admin-web/dist/api/version.tmp && mv admin-web/dist/api/version.tmp admin-web/dist/api/version
+            fi
+          fi
+
+          # 5. Fail-closed cryptographic verification before deploying Pages
+          if [ -n "${UPDATER_PUBLIC_KEY:-}" ]; then
+            node -e '
+              const fs = require("fs");
+              const crypto = require("crypto");
+              const v = JSON.parse(fs.readFileSync("admin-web/dist/api/version", "utf8"));
+              const hash = (v.sha256 || "").trim();
+              const sig = (v.signature || "").trim();
+              if (!hash) throw new Error("Missing sha256 in admin-web/dist/api/version");
+              if (!sig) throw new Error("Missing signature in admin-web/dist/api/version");
+              const pubRaw = Buffer.from(process.env.UPDATER_PUBLIC_KEY.replace(/\s+/g, ""), "base64");
+              const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pubRaw]);
+              const ok = crypto.verify(
+                null,
+                Buffer.from(hash, "hex"),
+                crypto.createPublicKey({ key: spki, format: "der", type: "spki" }),
+                Buffer.from(sig.replace(/\s+/g, ""), "base64")
+              );
+              if (!ok) throw new Error("Ed25519 signature verification failed against UPDATER_PUBLIC_KEY");
+              console.log("Verified Ed25519 signature for", v.tag_name, "sha256=" + hash.slice(0, 12) + "...");
+            '
           fi
 
       - name: Setup Pages

@@ -793,6 +793,16 @@ const CODE_ASSERTIONS = [
     mustContain: ['strings.HasPrefix(strings.ToLower(downloadURL), "https://")'],
   },
   {
+    label: 'UPD-2 — حقن توقيع Ed25519 في /api/version عبر deploy-pages.yml مع التحقق التشفيري',
+    file: '.github/workflows/deploy-pages.yml',
+    mustContain: [
+      'grido-checksums.txt.sig',
+      'admin-web/dist/api/signature',
+      '{signature: $sig}',
+      'UPDATER_PUBLIC_KEY',
+    ],
+  },
+  {
     label: 'FF-1 — دورة حياة مشاركة لعامل التأطير',
     file: 'frontend/src/hooks/use-face-frame.ts',
     mustContain: ['activeConsumers', 'cancelActiveFrameFlow'],
