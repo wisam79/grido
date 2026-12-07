@@ -7,12 +7,12 @@ import { REEDIT_STICKER_EVENT, type ReeditStickerEventDetail } from './sticker-r
 
 import type { StickerElementSource } from '@/lib/store/types';
 
-const BarcodeDialog = React.lazy(() =>
-  import('./barcode-dialog').then((m) => ({ default: m.BarcodeDialog })),
+const StickerStudioDialog = React.lazy(() =>
+  import('@/features/stickers').then((m) => ({ default: m.StickerStudioDialog })),
 );
 
-const preloadBarcodeDialog = () => {
-  import('./barcode-dialog');
+const preloadStickerStudioDialog = () => {
+  import('@/features/stickers');
   // 🚀 تسخين مولدات الباركود/QR الكسولة مع الحوار — أول توليد يصبح فورياً
   import('@/features/stickers/lib/barcode-svg').then((m) => m.warmupBarcodeLibs());
 };
@@ -43,7 +43,7 @@ export const StickerStudioHost = React.memo(function StickerStudioHost() {
     // الباركود تُطلب عند أول فتح/إعادة تحرير فقط، والإدراج السريع يضمن
     // جاهزية المولدات قبل تخزين SVG نهائي (ensureBarcodeLibsReady).
     const openHandler = () => {
-      preloadBarcodeDialog();
+      preloadStickerStudioDialog();
       setEditingId(null);
       setSessionRevision((rev) => rev + 1);
       setIsOpen(true);
@@ -52,7 +52,7 @@ export const StickerStudioHost = React.memo(function StickerStudioHost() {
     const reeditHandler = (e: Event) => {
       const detail = (e as CustomEvent<ReeditStickerEventDetail>).detail;
       if (!detail?.elementId) return;
-      preloadBarcodeDialog();
+      preloadStickerStudioDialog();
       setEditingId(detail.elementId);
       setSessionRevision((rev) => rev + 1);
       setIsOpen(true);
@@ -83,7 +83,7 @@ export const StickerStudioHost = React.memo(function StickerStudioHost() {
 
   return (
     <React.Suspense fallback={null}>
-      <BarcodeDialog
+      <StickerStudioDialog
         key={`${editingElement ? `edit-${editingElement.id}` : 'new'}-${sessionRevision}`}
         open={isOpen}
         onOpenChange={handleOpenChange}

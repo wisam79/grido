@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-export type TemplateCategory = 'id' | 'passport' | 'visa' | 'personal' | 'collage';
+export type TemplateCategory = 'id' | 'passport' | 'visa';
 
 export interface PhotoTemplate {
   id: string;

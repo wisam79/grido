@@ -49,7 +49,7 @@ export function KeyboardShortcutsDialog() {
         { label: 'فك التجميع', keys: ['Ctrl', 'Shift', 'G'] },
         { label: 'نسخ العنصر', keys: ['Ctrl', 'C'] },
         { label: 'قص العنصر', keys: ['Ctrl', 'X'] },
-        { label: 'لصق صورة', keys: ['Ctrl', 'V'] },
+        { label: 'لصق عنصر أو صورة', keys: ['Ctrl', 'V'] },
         { label: 'إلغاء التحديد', keys: ['Esc'] },
       ],
     },
@@ -66,8 +66,8 @@ export function KeyboardShortcutsDialog() {
     {
       title: 'التحريك والمحاذاة',
       items: [
-        { label: 'تحريك دقيق', keys: ['الأسهم'] },
-        { label: 'تحريك سريع', keys: ['Shift', 'الأسهم'] },
+        { label: 'تحريك دقيق (العنصر أو كادر الخلية)', keys: ['الأسهم'] },
+        { label: 'تحريك سريع (العنصر أو كادر الخلية)', keys: ['Shift', 'الأسهم'] },
         { label: 'تكبير/تصغير العنصر', keys: ['Alt', '↑/↓'] },
         { label: 'تكبير/تصغير بخطوة أكبر', keys: ['Alt', 'Shift', '↑/↓'] },
       ],
@@ -99,6 +99,17 @@ export function KeyboardShortcutsDialog() {
         { label: 'تبديل وضع العمل (كولاج / تعديل حر)', keys: ['Ctrl', 'Alt', '1 / 2'] },
         { label: 'وضع التركيز', keys: ['Ctrl', '.'] },
         { label: 'لوحة الاختصارات', keys: ['Ctrl', '/'] },
+      ],
+    },
+    {
+      title: 'أدوات القص وتهذيب العزل',
+      items: [
+        { label: 'ضبط الكادر الموضعي (اعتماد / إلغاء)', keys: ['Enter / Esc'] },
+        { label: 'تدوير القص ±90°', keys: ['R / Shift+R'] },
+        { label: 'قلب أفقي / عمودي في القص', keys: ['H / V'] },
+        { label: 'شبكة التثليث في القص', keys: ['G'] },
+        { label: 'حجم فرشاة تهذيب العزل', keys: ['[ / ]'] },
+        { label: 'تحريك معاينة العزل', keys: ['Space + سحب'] },
       ],
     },
   ];

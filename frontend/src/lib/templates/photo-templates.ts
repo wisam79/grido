@@ -1,12 +1,6 @@
-import {
-  IdentificationCard,
-  IdentificationBadge,
-  AirplaneTilt,
-  Image,
-  GridFour,
-} from '@/components/ui/icons';
+import { IdentificationCard, IdentificationBadge, AirplaneTilt } from '@/components/ui/icons';
 
-import type { PhotoTemplate, TemplateCategory } from './types';
+import type { PhotoTemplate } from './types';
 
 export const PHOTO_TEMPLATES: PhotoTemplate[] = [
   // ==========================================
@@ -332,32 +326,3 @@ export const PHOTO_TEMPLATES: PhotoTemplate[] = [
     notes: 'المعايير المعتمدة لوزارة الخارجية اليابانية لتأشيرات وجوازات السفر',
   },
 ];
-
-export const TEMPLATES_BY_CATEGORY = (
-  ['passport', 'visa', 'id', 'personal', 'collage'] as TemplateCategory[]
-).reduce(
-  (acc, cat) => {
-    acc[cat] = PHOTO_TEMPLATES.filter((t) => t.category === cat);
-    return acc;
-  },
-  {} as Record<TemplateCategory, PhotoTemplate[]>,
-) as Record<TemplateCategory, PhotoTemplate[]>;
-
-export const CATEGORY_LABELS: Record<TemplateCategory, string> = {
-  passport: 'جوازات السفر',
-  visa: 'التأشيرات والفيزا',
-  id: 'بطاقات الهوية',
-  personal: 'صور شخصية',
-  collage: 'كولاج',
-};
-
-export const CATEGORY_ICONS: Record<
-  TemplateCategory,
-  React.ComponentType<Record<string, unknown>>
-> = {
-  passport: IdentificationBadge,
-  visa: AirplaneTilt,
-  id: IdentificationCard,
-  personal: Image,
-  collage: GridFour,
-};

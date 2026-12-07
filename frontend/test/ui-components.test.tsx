@@ -6,6 +6,8 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { Sparkle } from '@/components/ui/icons';
 
+import { KeyboardShortcutsDialog } from '../src/components/editor/dialogs/keyboard-shortcuts-dialog';
+import { StickerStudioHost } from '../src/components/editor/dialogs/sticker-studio-host';
 import { ModeSwitcher } from '../src/components/editor/toolbar/mode-switcher';
 import { Badge } from '../src/components/ui/badge';
 import { Button } from '../src/components/ui/button';
@@ -25,8 +27,10 @@ import { Separator } from '../src/components/ui/separator';
 import { Toaster } from '../src/components/ui/sonner';
 import { Switch } from '../src/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../src/components/ui/tabs';
+import { TooltipProvider } from '../src/components/ui/tooltip';
 import { useTheme } from '../src/hooks/use-theme';
 import { useEditorStore } from '../src/lib/editor-store';
+import { WORKSPACE_EVENTS } from '../src/lib/workspace-events';
 
 describe('UI Components Unit Tests', () => {
   it('renders Button component and handles click events', () => {
@@ -298,5 +302,32 @@ describe('UI Components Unit Tests', () => {
     expect(spinnerSvg).toBeInTheDocument();
     expect(spinnerSvg).toHaveClass('animate-spin');
     expect(spinnerSvg).toHaveClass('custom-spin-class');
+  });
+
+  it('opens KeyboardShortcutsDialog with synced modal and editing shortcuts', () => {
+    render(<KeyboardShortcutsDialog />);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openShortcuts));
+    });
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('لصق عنصر أو صورة')).toBeInTheDocument();
+    expect(screen.getByText('تحريك دقيق (العنصر أو كادر الخلية)')).toBeInTheDocument();
+    expect(screen.getByText('أدوات القص وتهذيب العزل')).toBeInTheDocument();
+    expect(screen.getByText('تدوير القص ±90°')).toBeInTheDocument();
+    expect(screen.getByText('حجم فرشاة تهذيب العزل')).toBeInTheDocument();
+  });
+
+  it('mounts StickerStudioDialog directly via StickerStudioHost on openStickersDialog', async () => {
+    render(
+      <TooltipProvider>
+        <StickerStudioHost />
+      </TooltipProvider>,
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openStickersDialog));
+    });
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });

@@ -43,7 +43,6 @@
 
 | # | الفجوة | الموقع | الخطورة |
 | --- | --- | --- | --- |
-| — | تصنيفا `personal` و`collage` بلا قوالب فعلية (`visa` يحتوي قوالب بالفعل) | `photo-templates.ts` | تجميلية |
 | L-6 | لا ترحيلات إصدارية للمشاريع (`VERSION=1` ثابت) | `project-serializer.ts` | تجميلية |
 | — | تحويل CMYK بلا ملفات ICC | `print_service.go` | منخفضة (محمي: TIFF حامل CMYK الوحيد) |
 | P-PRINT-PHYSICAL | قبول الطباعة الفيزيائية على عتاد حقيقي | `docs/print-acceptance/` | بوابة مالك |

@@ -287,7 +287,7 @@ describe('usePrintLayout', () => {
       widthMM: 400,
       heightMM: 600,
       dpi: 300,
-      category: 'personal',
+      category: 'id',
       background: '#FFFFFF',
       backgroundHint: 'White',
     };
