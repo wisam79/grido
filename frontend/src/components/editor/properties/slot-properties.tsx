@@ -57,8 +57,13 @@ import { getEffectiveDpi, IMAGE_FILTERS, filterShortName } from '@/lib/templates
 import { cn } from '@/lib/utils';
 
 import { ColorField, ColorPanel } from './color-panel';
+import { hasImageColorChanges } from './element/shared/image-adjust-presets';
 import { ImageFilterGrid } from './element/shared/image-filter-grid';
-import { ButtonProgressBar, ImageFilterSliders } from './element/shared/image-filter-sliders';
+import {
+  ButtonProgressBar,
+  ImageFilterSliders,
+  StudioColorPresets,
+} from './element/shared/image-filter-sliders';
 import type { PhotoGridType } from '@/components/editor/panels/collage/collage-grid-math';
 
 import type { CanvasSlot } from '@/lib/editor-store';
@@ -478,11 +483,7 @@ export const SlotProperties = React.memo(function SlotProperties({
   const [autoFill, setAutoFill] = useState(isAutoFillGridEnabled);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
 
-  const hasColorChanges =
-    (slot.brightness ?? 100) !== 100 ||
-    (slot.contrast ?? 100) !== 100 ||
-    (slot.saturation ?? 100) !== 100 ||
-    Boolean(slot.filter && slot.filter !== 'none');
+  const hasColorChanges = hasImageColorChanges(slot);
 
   const activeFilterObj = useMemo(
     () =>
@@ -973,6 +974,7 @@ export const SlotProperties = React.memo(function SlotProperties({
               </FluentSettingRow>
 
               <div className="space-y-2.5 pt-1">
+                <StudioColorPresets values={slot} onApply={(patch) => onUpdate(slot.id, patch)} />
                 <ImageFilterSliders
                   targetId={slot.id}
                   values={slot}

@@ -723,7 +723,7 @@ export function ProjectsDialog({
                               </h4>
                               <div className="flex items-center gap-3 text-micro text-muted-foreground">
                                 <span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-md font-semibold">
-                                  {project.mode === 'single' ? 'صورة مفردة' : 'كولاج مجمع'}
+                                  {project.mode === 'single' ? 'تعديل حر' : 'كولاج'}
                                 </span>
                                 <span className="flex items-center gap-1">
                                   <Calendar className="w-3 h-3 shrink-0" />

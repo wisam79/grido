@@ -15,7 +15,6 @@ import {
   Eye,
   FrameCorners,
   PaintBrush,
-  ArrowClockwise,
   X,
   Scan,
   Sticker,
@@ -40,12 +39,18 @@ import { hasCustomImageCrop } from '@/lib/export/export-primitives';
 import { getDocumentSession } from '@/lib/io/document-session';
 import { pickLocalImage } from '@/lib/io/file-dialog-utils';
 import { createLogger } from '@/lib/logger';
+import { filterShortName, IMAGE_FILTERS } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import { ColorField, ColorPanel } from '../color-panel';
+import { hasImageColorChanges } from '../element/shared/image-adjust-presets';
 import { ImageFilterGrid } from '../element/shared/image-filter-grid';
-import { ButtonProgressBar, ImageFilterSliders } from '../element/shared/image-filter-sliders';
+import {
+  ButtonProgressBar,
+  ImageFilterSliders,
+  StudioColorPresets,
+} from '../element/shared/image-filter-sliders';
 import { ShadowGlowSection } from '../element/shared/shadow-glow-section';
 
 import type { ImageElement, CanvasElement } from '@/lib/editor-store';
@@ -88,40 +93,39 @@ export function ImageAdjustProperties({
   showReset = true,
 }: ImagePropertiesProps & { showReset?: boolean }) {
   const currentOpacity = Math.round((element.opacity ?? 1) * 100);
+  const hasColorChanges = hasImageColorChanges(element, true);
 
   return (
     <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
       {/* بطاقة 1: تعديل الألوان */}
-      <FluentSection title="تعديل الألوان" collapsible defaultOpen={true}>
-        {/* قوالب تدرج لوني سريعة للاستوديوهات */}
-        <div className="space-y-1.5 pb-2 border-b border-border/20">
-          <span className="text-mini font-normal text-muted-foreground block">قوالب الاستوديو</span>
-          <div className="grid grid-cols-2 gap-1.5">
-            {[
-              { label: 'استوديو دافئ', b: 104, c: 106, s: 108 },
-              { label: 'جواز سفر حيوي', b: 108, c: 115, s: 118 },
-              { label: 'إشراق ناعم', b: 110, c: 95, s: 102 },
-              { label: 'أبيض وأسود', b: 105, c: 120, s: 0 },
-            ].map((preset) => (
-              <Button
-                key={preset.label}
-                variant="outline"
-                size="sm"
-                className="h-7 text-mini font-normal rounded-md border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/40 cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-                onClick={() => {
-                  onUpdate(element.id, {
-                    brightness: preset.b,
-                    contrast: preset.c,
-                    saturation: preset.s,
-                  });
-                  useEditorStore.getState().pushHistory();
-                }}
-              >
-                {preset.label}
-              </Button>
-            ))}
-          </div>
-        </div>
+      <FluentSection
+        title="تعديل الألوان"
+        collapsible
+        defaultOpen={true}
+        action={
+          showReset && hasColorChanges ? (
+            <button
+              type="button"
+              aria-label="إعادة تعيين الألوان"
+              onClick={() => {
+                onUpdate(element.id, {
+                  filter: 'none',
+                  brightness: 100,
+                  contrast: 100,
+                  saturation: 100,
+                  blur: 0,
+                });
+                useEditorStore.getState().pushHistory();
+              }}
+              className="inline-flex items-center gap-1 text-mini text-muted-foreground hover:text-foreground transition-colors cursor-pointer px-1 py-0.5 rounded-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+            >
+              <ArrowCounterClockwise className="size-3 shrink-0" />
+              <span>إعادة تعيين</span>
+            </button>
+          ) : undefined
+        }
+      >
+        <StudioColorPresets values={element} onApply={(patch) => onUpdate(element.id, patch)} />
 
         <ImageFilterSliders
           targetId={element.id}
@@ -129,27 +133,6 @@ export function ImageAdjustProperties({
           includeBlur
           onPatch={(patch) => onUpdate(element.id, patch)}
         />
-
-        {showReset && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full h-8 text-xs font-normal text-muted-foreground hover:text-foreground gap-1.5 rounded-md border border-border/40 hover:bg-muted"
-            onClick={() => {
-              onUpdate(element.id, {
-                filter: 'none',
-                brightness: 100,
-                contrast: 100,
-                saturation: 100,
-                blur: 0,
-              });
-              useEditorStore.getState().pushHistory();
-            }}
-          >
-            <ArrowClockwise className="w-3.5 h-3.5" weight="regular" />
-            <span>إعادة تعيين الألوان</span>
-          </Button>
-        )}
       </FluentSection>
 
       {/* بطاقة 2: الشفافية العامة */}
@@ -174,11 +157,23 @@ export function ImageAdjustProperties({
  * 🎴 ImageFiltersSection — بطاقة المرشحات لمعاينة واختيار فلاتر الصورة
  */
 export function ImageFiltersSection({ element, onUpdate }: ImagePropertiesProps) {
+  const activeFilterObj =
+    element.filter && element.filter !== 'none'
+      ? IMAGE_FILTERS.find((f) => f.id === element.filter)
+      : undefined;
+
   return (
     <FluentSection
       title="المرشحات"
       collapsible
       defaultOpen={true}
+      badge={
+        activeFilterObj ? (
+          <span className="text-mini font-normal text-primary">
+            · {filterShortName(activeFilterObj.name)}
+          </span>
+        ) : undefined
+      }
       action={
         element.filter && element.filter !== 'none' ? (
           <Button

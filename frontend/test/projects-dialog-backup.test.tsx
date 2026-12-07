@@ -264,6 +264,20 @@ describe('ProjectsDialog list states and fetch ownership', () => {
     expect(GetAllProjects).toHaveBeenCalledTimes(1);
   });
 
+  it('displays unified freeform and collage mode labels in saved projects list', async () => {
+    vi.mocked(GetAllProjects).mockResolvedValueOnce([
+      { id: 'p-free', name: 'تصميم حر', mode: 'single', updatedAt: '2026-12-01T10:00:00Z' },
+      { id: 'p-col', name: 'شبكة صور', mode: 'collage', updatedAt: '2026-12-02T10:00:00Z' },
+    ] as unknown as Awaited<ReturnType<typeof GetAllProjects>>);
+
+    render(<ProjectsDialog open onOpenChange={vi.fn()} defaultTab="list" />);
+    await screen.findByRole('button', { name: 'فتح المشروع تصميم حر' });
+    expect(screen.getByText('تعديل حر')).toBeInTheDocument();
+    expect(screen.getByText('كولاج')).toBeInTheDocument();
+    expect(screen.queryByText('صورة مفردة')).not.toBeInTheDocument();
+    expect(screen.queryByText('كولاج مجمع')).not.toBeInTheDocument();
+  });
+
   it('shows a refresh error instead of exposing stale list actions', async () => {
     render(<ProjectsDialog open onOpenChange={vi.fn()} defaultTab="list" />);
     await screen.findByRole('button', { name: 'فتح المشروع مشروع' });

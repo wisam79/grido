@@ -1,13 +1,65 @@
 import { FluentSliderField } from '@/components/ui/blocks';
+import { Button } from '@/components/ui/button';
 import { useRenderQuality } from '@/lib/canvas/render-quality';
 import { useEditorStore } from '@/lib/editor-store';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
 import { cn } from '@/lib/utils';
 
-interface ImageAdjustValues {
-  brightness?: number;
-  contrast?: number;
-  saturation?: number;
-  blur?: number;
+import { STUDIO_COLOR_PRESETS, type ImageAdjustValues } from './image-adjust-presets';
+
+/** قوالب الألوان السريعة للاستوديوهات — مصدر مشترك بين التعديل الحر والكولاج. */
+export function StudioColorPresets({
+  values,
+  onApply,
+}: {
+  values: ImageAdjustValues;
+  onApply: (
+    patch: Pick<Required<ImageAdjustValues>, 'brightness' | 'contrast' | 'saturation'>,
+  ) => void;
+}) {
+  const brightness = values.brightness ?? 100;
+  const contrast = values.contrast ?? 100;
+  const saturation = values.saturation ?? 100;
+
+  return (
+    <div className="space-y-1.5 pb-2 border-b border-border/20">
+      <span className="text-mini font-normal text-muted-foreground block">قوالب الاستوديو</span>
+      <div className="grid grid-cols-2 gap-1.5">
+        {STUDIO_COLOR_PRESETS.map((preset) => {
+          const isActive =
+            brightness === preset.brightness &&
+            contrast === preset.contrast &&
+            saturation === preset.saturation;
+          return (
+            <Button
+              key={preset.id}
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={isActive}
+              className={cn(
+                'h-7 text-mini rounded-md cursor-pointer',
+                FOCUS_RING,
+                isActive
+                  ? 'border-primary/50 bg-primary/10 text-primary font-medium hover:bg-primary/15 hover:text-primary'
+                  : 'font-normal border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/40',
+              )}
+              onClick={() => {
+                onApply({
+                  brightness: preset.brightness,
+                  contrast: preset.contrast,
+                  saturation: preset.saturation,
+                });
+                useEditorStore.getState().pushHistory();
+              }}
+            >
+              {preset.label}
+            </Button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 interface ImageFilterSlidersProps {

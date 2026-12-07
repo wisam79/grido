@@ -312,6 +312,67 @@ describe('ElementProperties Tab Structure and Deduplication Tests', () => {
         expect(screen.queryByRole('button', { name: 'الأصلي' })).not.toBeInTheDocument();
       }
     });
+
+    it.each(['freeform', 'collage slot'])(
+      'applies studio color presets, shows active state and filter badge, and resets in %s',
+      (inspector) => {
+        const isSlot = inspector === 'collage slot';
+        const slot = { id: 'slot-1', cellIndex: 0, x: 0, y: 0, w: 1, h: 1, imageSrc: 'test.png' };
+        useEditorStore.setState({
+          mode: isSlot ? 'collage' : 'single',
+          elements: [imageElement],
+          slots: [slot],
+          history: [],
+          historyIndex: -1,
+        });
+        const store = useEditorStore.getState();
+        store.pushHistory();
+        const onUpdate = vi.fn(isSlot ? store.updateSlot : store.updateElement);
+
+        function Inspector() {
+          const liveSlot = useEditorStore((state) => state.slots[0]);
+          const element = useEditorStore((state) => state.elements[0]);
+          return isSlot ? (
+            <SlotProperties slot={liveSlot} onUpdate={onUpdate} />
+          ) : (
+            <ElementProperties element={element} onUpdate={onUpdate} />
+          );
+        }
+
+        render(<Inspector />, { wrapper: TooltipProvider });
+        fireEvent.click(screen.getByRole('tab', { name: isSlot ? /ضبط/i : /الألوان/i }));
+
+        expect(
+          screen.queryByRole('button', { name: 'إعادة تعيين الألوان' }),
+        ).not.toBeInTheDocument();
+        const warmPreset = screen.getByRole('button', { name: 'استوديو دافئ' });
+        expect(screen.getByRole('button', { name: 'جواز سفر حيوي' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'إشراق ناعم' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'أبيض وأسود' })).toBeInTheDocument();
+        expect(warmPreset).toHaveAttribute('aria-pressed', 'false');
+
+        const id = isSlot ? slot.id : imageElement.id;
+        fireEvent.click(warmPreset);
+        expect(onUpdate).toHaveBeenCalledWith(id, {
+          brightness: 104,
+          contrast: 106,
+          saturation: 108,
+        });
+        expect(useEditorStore.getState().history).toHaveLength(2);
+        expect(warmPreset).toHaveAttribute('aria-pressed', 'true');
+
+        const resetBtn = screen.getByRole('button', { name: 'إعادة تعيين الألوان' });
+        fireEvent.click(resetBtn);
+        expect(warmPreset).toHaveAttribute('aria-pressed', 'false');
+        expect(
+          screen.queryByRole('button', { name: 'إعادة تعيين الألوان' }),
+        ).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('tab', { name: /التأثيرات/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'ألوان سينمائية — غير رسمي' }));
+        expect(screen.getByText(/· ألوان سينمائية/)).toBeInTheDocument();
+      },
+    );
   });
 
   it('handles edge cases: zero opacity and toggle text stroke in Colors tab', () => {
