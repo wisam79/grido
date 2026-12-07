@@ -2,12 +2,20 @@ import { toast } from 'sonner';
 
 import { SaveImageFromBase64 } from '@bindings/grido/app';
 
+import {
+  getCollageGeometry,
+  getSlotRect,
+  isBakedCollageLayout,
+} from '@/lib/canvas/collage-geometry';
+import { pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { getDocumentSession } from '@/lib/io/document-session';
 import { createLogger } from '@/lib/logger';
+import { getEffectiveDpi } from '@/lib/templates';
 import { wailsIsDesktop } from '@/lib/wails-env';
 import { toErrorMessage } from '@/lib/wails-error';
 
+import type { PhysicalDimensionsMm } from '@/lib/canvas/crop-math';
 import type { CanvasElement, ImageElement } from '@/lib/store/types';
 
 const logger = createLogger('image-crop-commit');
@@ -142,9 +150,46 @@ export function captureSlotCrop(slotId: string) {
   let closed = false;
   let attempt = 0;
 
+  let targetAspect: number | undefined;
+  let targetAspectLabel: string | undefined;
+  let targetPhysicalMm: PhysicalDimensionsMm | undefined;
+
+  const dpi = getEffectiveDpi(
+    state.canvasWidth,
+    state.canvasHeight,
+    state.printSettings.dpi || 300,
+  );
+  const geo = getCollageGeometry(
+    state.canvasWidth,
+    state.canvasHeight,
+    state.collageMargin,
+    state.collageGap,
+    isBakedCollageLayout(state.collageTemplate),
+  );
+  const rect = getSlotRect(slot, geo);
+  if (
+    Number.isFinite(rect.width) &&
+    Number.isFinite(rect.height) &&
+    rect.width > 0 &&
+    rect.height > 0
+  ) {
+    targetAspect = rect.width / rect.height;
+    const wMM = pxToMm(rect.width, dpi);
+    const hMM = pxToMm(rect.height, dpi);
+    if (Number.isFinite(wMM) && Number.isFinite(hMM) && wMM > 0 && hMM > 0) {
+      targetPhysicalMm = { wMM, hMM };
+      targetAspectLabel = `أبعاد الخلية (${Math.round(wMM)}×${Math.round(hMM)} مم)`;
+    } else {
+      targetAspectLabel = 'أبعاد الخلية';
+    }
+  }
+
   return {
     imageSrc,
     originalImageSrc,
+    targetAspect,
+    targetAspectLabel,
+    targetPhysicalMm,
     cancel: () => {
       closed = true;
     },

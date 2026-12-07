@@ -11,6 +11,7 @@ import { CanvasMenuSection } from './context-menu/canvas-menu-section';
 import { ElementMenuSection } from './context-menu/element-menu-section';
 import { SlotMenuSection } from './context-menu/slot-menu-section';
 
+import type { PhysicalDimensionsMm } from '@/lib/canvas/crop-math';
 import type { CanvasSlot, CanvasElement, ImageElement } from '@/lib/store/types';
 
 const CropDialog = lazy(() =>
@@ -30,6 +31,9 @@ export interface ContextMenuTarget {
 export interface ContextMenuCropTarget {
   imageSrc: string;
   originalImageSrc?: string;
+  targetAspect?: number;
+  targetAspectLabel?: string;
+  targetPhysicalMm?: PhysicalDimensionsMm;
   cancel?: () => void;
   onSave: (
     croppedB64: string,
@@ -265,6 +269,9 @@ export function ContextMenu({ position, target, onClose }: ContextMenuProps) {
             }}
             imageSrc={cropTarget.imageSrc}
             originalImageSrc={cropTarget.originalImageSrc}
+            targetAspect={cropTarget.targetAspect}
+            targetAspectLabel={cropTarget.targetAspectLabel}
+            targetPhysicalMm={cropTarget.targetPhysicalMm}
             onCropSave={cropTarget.onSave}
           />
         </Suspense>

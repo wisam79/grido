@@ -1052,6 +1052,9 @@ export const SlotProperties = React.memo(function SlotProperties({
             }}
             imageSrc={cropTarget.imageSrc}
             originalImageSrc={cropTarget.originalImageSrc}
+            targetAspect={cropTarget.targetAspect}
+            targetAspectLabel={cropTarget.targetAspectLabel}
+            targetPhysicalMm={cropTarget.targetPhysicalMm}
             onCropSave={cropTarget.onSave}
           />
         </Suspense>
