@@ -70,7 +70,7 @@
 البلوك التالي يُفحص آلياً عبر `scripts/docs-gate.mjs` (عدد ملفات حتمي):
 
 ```docs-metrics
-vitest_test_files=194
+vitest_test_files=195
 e2e_spec_files=32
 go_test_files=70
 docs_files=6

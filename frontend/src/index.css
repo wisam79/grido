@@ -254,6 +254,7 @@
   --canvas-preview-black: #09090b;
   --canvas-preview-blue: #1d4ed8;
   --canvas-preview-checker: #80808033;
+  --canvas-preview-overlay: rgba(220, 38, 38, 0.45);
 
   /* Ruler Semantic Surfaces (Light) — أسطح المساطر الدلالية الموحدة مع مساحة العمل لتفادي التداخل البصري */
   --ruler-surface: var(--workspace-bg);
@@ -395,6 +396,7 @@
   --canvas-preview-black: #000000;
   --canvas-preview-blue: #1d4ed8;
   --canvas-preview-checker: #80808033;
+  --canvas-preview-overlay: rgba(239, 68, 68, 0.48);
 
   /* Ruler Semantic Surfaces (Dark) — أسطح المساطر الفحمية المندمجة مع مساحة العمل */
   --ruler-surface: var(--workspace-bg);

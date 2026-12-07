@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 
 import { FluentSliderField } from '@/components/ui/blocks';
@@ -21,27 +21,40 @@ import {
   MagnifyingGlassPlus,
   MagnifyingGlassMinus,
   ArrowCounterClockwise,
+  ArrowUUpLeft,
+  ArrowUUpRight,
+  ArrowsInLineHorizontal,
+  Eye,
   FloppyDisk,
   PaintBucket,
 } from '@/components/ui/icons';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   previewWhite,
   previewBlack,
   previewBlue,
   previewChecker,
+  previewOverlayMask,
 } from '@/lib/canvas/canvas-colors';
+import {
+  applyBrushSegment,
+  applyMagicEraser,
+  computeZoomAroundPoint,
+  REFINE_MAX_SCALE,
+  REFINE_MIN_SCALE,
+  RefineHistoryStack,
+  releaseRefineBgScratchBuffers,
+} from '@/lib/canvas/refine-bg-engine';
 import { getDocumentSession } from '@/lib/io/document-session';
 import { uploadCanvasBlob } from '@/lib/io/media-upload';
 import { createLogger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
-const logger = createLogger('refine-bg-dialog');
+import type { RefinePreviewBg, RefineTool } from '@/lib/canvas/refine-bg-engine';
 
-// Shared buffers to prevent memory leaks and GC pressure during magic eraser flood fill
-let sharedVisited: Uint8Array | null = null;
-let sharedQueueX: Int32Array | null = null;
-let sharedQueueY: Int32Array | null = null;
+const logger = createLogger('refine-bg-dialog');
 
 interface RefineBgDialogProps {
   open: boolean;
@@ -53,13 +66,56 @@ interface RefineBgDialogProps {
   ) => void | boolean | Promise<void | boolean>;
 }
 
-type ToolType = 'erase' | 'restore' | 'defringe' | 'pan' | 'magic';
+const TOOL_ITEMS: {
+  id: RefineTool;
+  label: string;
+  shortcut: string;
+  icon: typeof Eraser;
+}[] = [
+  { id: 'erase', label: 'ممحاة', shortcut: 'E', icon: Eraser },
+  { id: 'restore', label: 'استرجاع', shortcut: 'R', icon: PaintBrush },
+  { id: 'defringe', label: 'تشذيب الحواف', shortcut: 'D', icon: PaintBucket },
+  { id: 'magic', label: 'تحديد ذكي', shortcut: 'W', icon: Sparkle },
+  { id: 'pan', label: 'تحريك', shortcut: 'H', icon: Hand },
+];
+
+const KEY_TO_TOOL: Record<string, RefineTool> = {
+  e: 'erase',
+  r: 'restore',
+  d: 'defringe',
+  w: 'magic',
+  h: 'pan',
+};
+
+const BRUSH_MIN = 4;
+const BRUSH_MAX = 150;
+
+function isEditableTextTarget(target: HTMLElement | null): boolean {
+  return (
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.tagName === 'SELECT' ||
+    Boolean(target?.isContentEditable)
+  );
+}
+
+function isInteractiveTarget(target: HTMLElement | null): boolean {
+  return (
+    isEditableTextTarget(target) ||
+    Boolean(target?.closest?.('button, a, [role="combobox"], [role="slider"], [role="switch"]'))
+  );
+}
 
 export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBgDialogProps) {
-  const [tool, setTool] = useState<ToolType>('erase');
-  const [brushSize, setBrushSize] = useState(20);
+  const [tool, setTool] = useState<RefineTool>('erase');
+  const [brushSize, setBrushSize] = useState(24);
+  const [brushHardness, setBrushHardness] = useState(75);
   const [tolerance, setTolerance] = useState(20);
-  const [previewBg, setPreviewBg] = useState<'checker' | 'white' | 'black' | 'blue'>('checker');
+  const [magicContiguous, setMagicContiguous] = useState(true);
+  const [magicFeather, setMagicFeather] = useState(true);
+  const [previewBg, setPreviewBg] = useState<RefinePreviewBg>('checker');
+  const [isComparingOriginal, setIsComparingOriginal] = useState(false);
+
   const [cursorPos, setCursorPos] = useState<{
     x: number;
     y: number;
@@ -71,30 +127,79 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
     visible: false,
     fitRatio: 1,
   });
+
+  const [isSpacePressed, setIsSpacePressed] = useState(false);
+  const [isPanningActive, setIsPanningActive] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const saveAttemptRef = useRef(0);
   const saveInFlightRef = useRef(false);
   const dialogSessionRef = useRef(0);
   const latestSourceRef = useRef(element.imageSrc);
+
   useLayoutEffect(() => {
     latestSourceRef.current = element.imageSrc;
   }, [element.imageSrc]);
+
   useEffect(() => {
     dialogSessionRef.current += 1;
     return () => {
       dialogSessionRef.current += 1;
     };
   }, [open, element.id]);
+
   useEffect(() => {
     saveAttemptRef.current += 1;
     saveInFlightRef.current = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsSaving(false);
+    setIsComparingOriginal(false);
+    setIsPanningActive(false);
     return () => {
       saveAttemptRef.current += 1;
       saveInFlightRef.current = false;
     };
   }, [open, element.id, element.imageSrc, element.originalImageSrc]);
+
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const scaleRef = useRef(scale);
+  const panRef = useRef(pan);
+  useLayoutEffect(() => {
+    scaleRef.current = scale;
+    panRef.current = pan;
+  }, [scale, pan]);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const [originalImage, setOriginalImage] = useState<HTMLImageElement | null>(null);
+  const [currentImage, setCurrentImage] = useState<HTMLImageElement | null>(null);
+  const [historyMeta, setHistoryMeta] = useState({
+    canUndo: false,
+    canRedo: false,
+    canReset: false,
+  });
+
+  const workingImageDataRef = useRef<ImageData | null>(null);
+  const originalImageDataRef = useRef<ImageData | null>(null);
+  const historyRef = useRef<RefineHistoryStack | null>(null);
+
+  const isDrawing = useRef(false);
+  const strokeChangedRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const lastPos = useRef<{ x: number; y: number } | null>(null);
+  const isPanning = useRef(false);
+  const panStart = useRef({ x: 0, y: 0 });
+  const compareCleanupRef = useRef<(() => void) | null>(null);
+
+  const syncHistoryMeta = useCallback(() => {
+    const stack = historyRef.current;
+    setHistoryMeta({
+      canUndo: Boolean(stack?.canUndo),
+      canRedo: Boolean(stack?.canRedo),
+      canReset: Boolean(stack?.isDirty),
+    });
+  }, []);
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -102,64 +207,182 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
       saveAttemptRef.current += 1;
       saveInFlightRef.current = false;
       setIsSaving(false);
+      setIsComparingOriginal(false);
+      setIsPanningActive(false);
+      isPanning.current = false;
+      isDrawing.current = false;
+      compareCleanupRef.current?.();
+      compareCleanupRef.current = null;
     }
     onOpenChange(next);
   };
 
-  const [scale, setScale] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [isSpacePressed, setIsSpacePressed] = useState(false);
+  const applyZoom = useCallback(
+    (targetScale: number, cursorFromCenter: { x: number; y: number } = { x: 0, y: 0 }) => {
+      const next = computeZoomAroundPoint(
+        scaleRef.current,
+        panRef.current,
+        targetScale,
+        cursorFromCenter,
+      );
+      scaleRef.current = next.scale;
+      panRef.current = next.pan;
+      setScale(next.scale);
+      setPan(next.pan);
+    },
+    [],
+  );
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const handleResetView = useCallback(() => {
+    scaleRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    setScale(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
 
-  const [originalImage, setOriginalImage] = useState<HTMLImageElement | null>(null);
-  const [currentImage, setCurrentImage] = useState<HTMLImageElement | null>(null);
-  const [historyLength, setHistoryLength] = useState(1);
-  const originalImageDataRef = useRef<ImageData | null>(null);
-  const historyRef = useRef<ImageData[]>([]);
+  const restoreSnapshotToCanvas = useCallback(
+    (snapshot: Uint8ClampedArray | null) => {
+      if (!snapshot) return false;
+      const canvas = canvasRef.current;
+      const working = workingImageDataRef.current;
+      if (!canvas || !working) return false;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return false;
 
-  const isDrawing = useRef(false);
-  const lastPos = useRef<{ x: number; y: number } | null>(null);
-  const isPanning = useRef(false);
-  const panStart = useRef({ x: 0, y: 0 });
+      if (working.data.length === snapshot.length) {
+        working.data.set(snapshot);
+      }
+      ctx.putImageData(working, 0, 0);
+      syncHistoryMeta();
+      return true;
+    },
+    [syncHistoryMeta],
+  );
 
-  // Global keyboard shortcuts and mouse wheel zoom
+  const handleUndo = useCallback(() => {
+    const snap = historyRef.current?.undo() ?? null;
+    restoreSnapshotToCanvas(snap);
+  }, [restoreSnapshotToCanvas]);
+
+  const handleRedo = useCallback(() => {
+    const snap = historyRef.current?.redo() ?? null;
+    restoreSnapshotToCanvas(snap);
+  }, [restoreSnapshotToCanvas]);
+
+  const handleResetEdits = useCallback(() => {
+    const snap = historyRef.current?.resetToInitial() ?? null;
+    if (restoreSnapshotToCanvas(snap)) {
+      toast.info('تمت إعادة ضبط التعديلات');
+    }
+  }, [restoreSnapshotToCanvas]);
+
+  const startHoldCompare = useCallback(() => {
+    compareCleanupRef.current?.();
+    setIsComparingOriginal(true);
+    const stop = () => {
+      setIsComparingOriginal(false);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      window.removeEventListener('blur', stop);
+      compareCleanupRef.current = null;
+    };
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    window.addEventListener('blur', stop);
+    compareCleanupRef.current = stop;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      compareCleanupRef.current?.();
+      compareCleanupRef.current = null;
+    };
+  }, []);
+
+  // Global keyboard shortcuts and mouse wheel zoom while open
   useEffect(() => {
     if (!open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCursorPos((p) => ({ ...p, visible: false }));
       setIsSpacePressed(false);
+      setIsComparingOriginal(false);
       return;
     }
 
-    const isInteractiveTarget = (t: HTMLElement | null) =>
-      t?.tagName === 'INPUT' ||
-      t?.tagName === 'TEXTAREA' ||
-      t?.tagName === 'SELECT' ||
-      t?.isContentEditable ||
-      Boolean(t?.closest?.('button, a, [role="combobox"], [role="slider"], [role="switch"]'));
-
     const handleKeyDown = (e: KeyboardEvent) => {
-      // 🛡️ لا تسرق ضربات حقول الإدخال والأزرار: الكتابة والمسافة للتفعيل
-      // تبقى لمالكها (يطابق حارس SPACE_CONSUMED_TAGS للكانفس).
-      const t = e.target as HTMLElement | null;
-      if (isInteractiveTarget(t)) {
+      const target = e.target as HTMLElement | null;
+      const hasMod = e.ctrlKey || e.metaKey;
+
+      if (hasMod && !e.altKey && !isEditableTextTarget(target)) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'z') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) handleRedo();
+          else handleUndo();
+          return;
+        }
+        if (lower === 'y') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleRedo();
+          return;
+        }
+      }
+
+      // 🛡️ لا تسرق ضربات حقول الإدخال والأزرار: الكتابة والمسافة للتفعيل تبقى لمالكها.
+      if (isInteractiveTarget(target) || hasMod || e.altKey) {
         return;
       }
+
       if (e.code === 'Space') {
         e.preventDefault();
+        e.stopPropagation();
         setIsSpacePressed(true);
+        return;
       }
 
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
-        setScale((s) => Math.min(s + 0.25, 5));
+        e.stopPropagation();
+        applyZoom(scaleRef.current * 1.25);
+        return;
       }
 
       if (e.key === '-') {
         e.preventDefault();
-        setScale((s) => Math.max(s - 0.25, 0.25));
+        e.stopPropagation();
+        applyZoom(scaleRef.current / 1.25);
+        return;
+      }
+
+      if (e.key === '0') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleResetView();
+        return;
+      }
+
+      if (e.key === '[' || e.key === ']') {
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = (e.shiftKey ? 10 : 5) * (e.key === ']' ? 1 : -1);
+        setBrushSize((prev) => Math.max(BRUSH_MIN, Math.min(BRUSH_MAX, prev + delta)));
+        return;
+      }
+
+      if (e.key === '\\') {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsComparingOriginal(true);
+        return;
+      }
+
+      const mappedTool = KEY_TO_TOOL[e.key.toLowerCase()];
+      if (mappedTool) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTool(mappedTool);
       }
     };
 
@@ -170,20 +393,34 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
         }
         setIsSpacePressed(false);
       }
+      if (e.key === '\\') {
+        setIsComparingOriginal(false);
+      }
+    };
+
+    const handleWindowBlur = () => {
+      setIsSpacePressed(false);
+      setIsComparingOriginal(false);
     };
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const zoomFactor = 0.08;
-      const direction = e.deltaY < 0 ? 1 : -1;
-      setScale((s) => {
-        const nextScale = s + direction * zoomFactor;
-        return Math.max(0.25, Math.min(5, nextScale));
-      });
+      const container = containerRef.current;
+      let cursorFromCenter = { x: 0, y: 0 };
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        cursorFromCenter = {
+          x: e.clientX - (rect.left + rect.width / 2),
+          y: e.clientY - (rect.top + rect.height / 2),
+        };
+      }
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      applyZoom(scaleRef.current * factor, cursorFromCenter);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
     const container = containerRef.current;
     if (container) {
       container.addEventListener('wheel', handleWheel, { passive: false });
@@ -192,13 +429,14 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
       if (container) {
         container.removeEventListener('wheel', handleWheel);
       }
     };
-  }, [open]);
+  }, [open, applyZoom, handleRedo, handleResetView, handleUndo]);
 
-  // Load images
+  // Load current & original images aligned to working canvas natural dimensions
   useEffect(() => {
     if (!open || !element.imageSrc) return;
     const effectiveOriginalSrc = element.originalImageSrc || element.imageSrc;
@@ -227,30 +465,27 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
 
         if (isCancelled) return;
 
-        // Cache original image data for the Magic Eraser tool
+        const w = curImg!.naturalWidth || curImg!.width || 300;
+        const h = curImg!.naturalHeight || curImg!.height || 150;
+
+        // محاذاة أبعاد الصورة الأصلية مع أبعاد صورة العمل لضمان تطابق البكسلات في الاسترجاع والتحديد الذكي
         const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = origImg!.width;
-        tempCanvas.height = origImg!.height;
+        tempCanvas.width = w;
+        tempCanvas.height = h;
         const tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
         if (tempCtx) {
-          tempCtx.drawImage(origImg!, 0, 0);
-          originalImageDataRef.current = tempCtx.getImageData(
-            0,
-            0,
-            origImg!.width,
-            origImg!.height,
-          );
+          tempCtx.drawImage(origImg!, 0, 0, w, h);
+          originalImageDataRef.current = tempCtx.getImageData(0, 0, w, h);
         }
 
         setOriginalImage(origImg!);
         setCurrentImage(curImg!);
-
-        // Reset view
-        setScale(1);
-        setPan({ x: 0, y: 0 });
+        handleResetView();
       } catch (err) {
-        logger.error('Failed to load images for refinement:', err);
-        toast.error(toErrorMessage(err, 'فشل تحميل الصور للتعديل'));
+        if (!isCancelled) {
+          logger.error('Failed to load images for refinement:', err);
+          toast.error(toErrorMessage(err, 'فشل تحميل الصور للتعديل'));
+        }
       }
     };
 
@@ -269,16 +504,19 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
       }
       setOriginalImage(null);
       setCurrentImage(null);
+      workingImageDataRef.current = null;
       originalImageDataRef.current = null;
-      historyRef.current = [];
-      setHistoryLength(0);
-      sharedVisited = null;
-      sharedQueueX = null;
-      sharedQueueY = null;
+      historyRef.current?.clear();
+      historyRef.current = null;
+      setHistoryMeta({ canUndo: false, canRedo: false, canReset: false });
+      releaseRefineBgScratchBuffers();
     };
-  }, [open, element.originalImageSrc, element.imageSrc]);
+  }, [open, element.originalImageSrc, element.imageSrc, handleResetView]);
 
-  // Render currentImage onto canvas once loaded
+  const canvasW = currentImage ? currentImage.naturalWidth || currentImage.width || 300 : 300;
+  const canvasH = currentImage ? currentImage.naturalHeight || currentImage.height || 150 : 150;
+
+  // Render currentImage onto canvas once loaded and initialize working buffer & history
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !currentImage || !originalImage || !open) return;
@@ -288,84 +526,28 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(currentImage, 0, 0, canvas.width, canvas.height);
 
-    // Save initial state to history
-    historyRef.current = [ctx.getImageData(0, 0, canvas.width, canvas.height)];
-    setHistoryLength(1);
-  }, [currentImage, originalImage, open]);
-
-  const getHistoryMax = (imgData: ImageData) => {
-    // حساب حجم ImageData بالبايت لتحديد العدد الأقصى المسموح به في السجل
-    // الصور الكبيرة تستهلك ذاكرة هائلة، لذا نحدّ السجل ديناميكياً
-    const bytes = imgData.data.length;
-    if (bytes > 50_000_000) return 2; // >50MB → سجلين فقط
-    if (bytes > 10_000_000) return 4; // >10MB → 4 سجلات
-    return 10; // ≥10 سجلات للصور الصغيرة
-  };
-
-  const saveHistory = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const maxStates = getHistoryMax(imgData);
+    workingImageDataRef.current = imgData;
+    historyRef.current = new RefineHistoryStack(imgData.data);
+    syncHistoryMeta();
+  }, [currentImage, originalImage, open, syncHistoryMeta]);
 
-    if (historyRef.current.length >= maxStates) {
-      historyRef.current.shift();
-    }
-    historyRef.current.push(imgData);
-    setHistoryLength(historyRef.current.length);
-  };
-
-  const handleUndo = () => {
-    if (historyRef.current.length <= 1) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    historyRef.current.pop(); // Remove current state
-    const previousState = historyRef.current[historyRef.current.length - 1];
-    ctx.putImageData(previousState, 0, 0);
-    setHistoryLength(historyRef.current.length);
-  };
-
-  const getCanvasCoords = (e: React.MouseEvent | React.TouchEvent | MouseEvent | TouchEvent) => {
+  const getCanvasCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container || !originalImage) return { x: 0, y: 0 };
+    if (!canvas || !container || !currentImage) return { x: 0, y: 0 };
 
     const containerRect = container.getBoundingClientRect();
-    let clientX, clientY;
-
-    if ('touches' in e) {
-      const touch = e.touches[0] || e.changedTouches[0];
-      if (touch) {
-        clientX = touch.clientX;
-        clientY = touch.clientY;
-      } else {
-        clientX = 0;
-        clientY = 0;
-      }
-    } else {
-      clientX = (e as React.MouseEvent).clientX;
-      clientY = (e as React.MouseEvent).clientY;
-    }
-
-    // Mouse position relative to the center of the container
     const mouseXFromCenter = clientX - (containerRect.left + containerRect.width / 2);
     const mouseYFromCenter = clientY - (containerRect.top + containerRect.height / 2);
 
-    // Remove the panning translation and scale
     const unscaledX = (mouseXFromCenter - pan.x) / scale;
     const unscaledY = (mouseYFromCenter - pan.y) / scale;
 
-    // Determine the unscaled layout width and height of the canvas inside the container (using fit logic)
     const containerW = containerRect.width;
     const containerH = containerRect.height;
-    const imgW = originalImage.width;
-    const imgH = originalImage.height;
+    const imgW = canvasW;
+    const imgH = canvasH;
 
     let unscaledCanvasW = containerW * 0.9;
     let unscaledCanvasH = unscaledCanvasW * (imgH / imgW);
@@ -375,209 +557,172 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
       unscaledCanvasW = unscaledCanvasH * (imgW / imgH);
     }
 
-    // Map to canvas pixel space
     const x = ((unscaledX + unscaledCanvasW / 2) * imgW) / unscaledCanvasW;
     const y = ((unscaledY + unscaledCanvasH / 2) * imgH) / unscaledCanvasH;
 
     return { x, y };
   };
 
-  const handlePointerDown = (e: React.MouseEvent | React.TouchEvent) => {
-    const isPan = tool === 'pan' || isSpacePressed || ('button' in e && e.button === 1);
-    if (isPan) {
-      isPanning.current = true;
-      let clientX, clientY;
-      if ('touches' in e) {
-        clientX = e.touches[0].clientX;
-        clientY = e.touches[0].clientY;
-      } else {
-        clientX = (e as React.MouseEvent).clientX;
-        clientY = (e as React.MouseEvent).clientY;
-      }
-      panStart.current = { x: clientX - pan.x, y: clientY - pan.y };
-      return;
-    }
-
-    if (tool === 'magic') {
-      const { x, y } = getCanvasCoords(e);
-      runMagicEraser(x, y);
-      return;
-    }
-
-    isDrawing.current = true;
-    const { x, y } = getCanvasCoords(e);
-    lastPos.current = { x, y };
-
-    draw(x, y, x, y); // Draw single dot
+  const updateCursorOverlay = (clientX: number, clientY: number, visible: boolean) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const cw = canvasRef.current?.clientWidth || 0;
+    const fitRatio = cw > 0 && canvasW > 0 ? cw / canvasW : 1;
+    setCursorPos({
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+      visible,
+      fitRatio,
+    });
   };
 
-  const handlePointerMove = (e: React.MouseEvent | React.TouchEvent) => {
-    if (isPanning.current) {
-      let clientX, clientY;
-      if ('touches' in e) {
-        clientX = e.touches[0].clientX;
-        clientY = e.touches[0].clientY;
-      } else {
-        clientX = (e as React.MouseEvent).clientX;
-        clientY = (e as React.MouseEvent).clientY;
-      }
-      setPan({
-        x: clientX - panStart.current.x,
-        y: clientY - panStart.current.y,
-      });
+  const applyStrokeSegment = (startX: number, startY: number, endX: number, endY: number) => {
+    if (tool !== 'erase' && tool !== 'restore' && tool !== 'defringe') return;
+    const canvas = canvasRef.current;
+    const working = workingImageDataRef.current;
+    const orig = originalImageDataRef.current;
+    if (!canvas || !working || !orig) return;
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const dirtyRect = applyBrushSegment(
+      { width: working.width, height: working.height, data: working.data },
+      { width: orig.width, height: orig.height, data: orig.data },
+      startX,
+      startY,
+      endX,
+      endY,
+      {
+        tool,
+        brushSize,
+        hardness: brushHardness,
+      },
+    );
+
+    if (dirtyRect) {
+      strokeChangedRef.current = true;
+      ctx.putImageData(working, 0, 0, dirtyRect.x, dirtyRect.y, dirtyRect.width, dirtyRect.height);
+    }
+  };
+
+  const runMagicEraser = (startX: number, startY: number) => {
+    const canvas = canvasRef.current;
+    const working = workingImageDataRef.current;
+    const orig = originalImageDataRef.current;
+    if (!canvas || !working || !orig) return;
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const res = applyMagicEraser(
+      { width: working.width, height: working.height, data: working.data },
+      { width: orig.width, height: orig.height, data: orig.data },
+      startX,
+      startY,
+      {
+        tolerance,
+        contiguous: magicContiguous,
+        featherEdge: magicFeather,
+      },
+    );
+
+    if (res.erasedCount === 0 || !res.dirtyRect) {
+      toast.info('هذه المنطقة شفافة بالفعل');
       return;
     }
 
-    if (!isDrawing.current || !lastPos.current) return;
-
-    const { x, y } = getCanvasCoords(e);
-    draw(lastPos.current.x, lastPos.current.y, x, y);
-    lastPos.current = { x, y };
+    ctx.putImageData(
+      working,
+      0,
+      0,
+      res.dirtyRect.x,
+      res.dirtyRect.y,
+      res.dirtyRect.width,
+      res.dirtyRect.height,
+    );
+    historyRef.current?.push(working.data);
+    syncHistoryMeta();
+    toast.success('تم مسح المنطقة اللونية');
   };
 
-  const handlePointerUp = () => {
+  const finishActiveInteraction = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      e &&
+      activePointerIdRef.current !== null &&
+      e.currentTarget.hasPointerCapture?.(activePointerIdRef.current)
+    ) {
+      try {
+        e.currentTarget.releasePointerCapture(activePointerIdRef.current);
+      } catch {
+        // ignore if already released
+      }
+    }
+    activePointerIdRef.current = null;
+
     if (isPanning.current) {
       isPanning.current = false;
+      setIsPanningActive(false);
       return;
     }
 
     if (isDrawing.current) {
       isDrawing.current = false;
       lastPos.current = null;
-      saveHistory(); // Save after stroke is complete
+      if (strokeChangedRef.current && workingImageDataRef.current) {
+        historyRef.current?.push(workingImageDataRef.current.data);
+        syncHistoryMeta();
+      }
+      strokeChangedRef.current = false;
     }
   };
 
-  const draw = (startX: number, startY: number, endX: number, endY: number) => {
-    const canvas = canvasRef.current;
-    const origImg = originalImage;
-    if (!canvas || !origImg) return;
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.button !== 1) return;
 
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = brushSize;
-
-    if (tool === 'erase') {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
-    } else if (tool === 'defringe') {
-      // فرشاة تشذيب الحواف الخافتة وتنعيم الهالات
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
-    } else if (tool === 'restore') {
-      ctx.globalCompositeOperation = 'source-over';
-      const pattern = ctx.createPattern(origImg, 'no-repeat');
-      if (pattern) {
-        ctx.strokeStyle = pattern;
-        ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.lineTo(endX, endY);
-        ctx.stroke();
-      }
+    const isPan = tool === 'pan' || isSpacePressed || e.button === 1;
+    if (isPan) {
+      activePointerIdRef.current = e.pointerId;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      isPanning.current = true;
+      setIsPanningActive(true);
+      panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+      return;
     }
-    ctx.restore();
+
+    if (tool === 'magic') {
+      const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+      runMagicEraser(x, y);
+      return;
+    }
+
+    activePointerIdRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    isDrawing.current = true;
+    strokeChangedRef.current = false;
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    lastPos.current = { x, y };
+    applyStrokeSegment(x, y, x, y);
   };
 
-  const runMagicEraser = (startX: number, startY: number) => {
-    const canvas = canvasRef.current;
-    const origData = originalImageDataRef.current;
-    if (!canvas || !origData) return;
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    updateCursorOverlay(e.clientX, e.clientY, true);
 
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    const width = canvas.width;
-    const height = canvas.height;
-
-    const startXInt = Math.floor(startX);
-    const startYInt = Math.floor(startY);
-
-    if (startXInt < 0 || startXInt >= width || startYInt < 0 || startYInt >= height) return;
-
-    const targetIdx = (startYInt * width + startXInt) * 4;
-    const tr = origData.data[targetIdx];
-    const tg = origData.data[targetIdx + 1];
-    const tb = origData.data[targetIdx + 2];
-
-    const canvasImgData = ctx.getImageData(0, 0, width, height);
-    const canvasData = canvasImgData.data;
-
-    const size = width * height;
-    if (!sharedQueueX || sharedQueueX.length < size) {
-      sharedVisited = new Uint8Array(size);
-      sharedQueueX = new Int32Array(size);
-      sharedQueueY = new Int32Array(size);
-    } else {
-      sharedVisited!.fill(0, 0, size);
-    }
-    const visited = sharedVisited!;
-
-    // Flat arrays act as a circular buffer queue for speed and memory efficiency
-    const queueX = sharedQueueX!;
-    const queueY = sharedQueueY!;
-    let head = 0;
-    let tail = 0;
-
-    queueX[tail] = startXInt;
-    queueY[tail] = startYInt;
-    tail++;
-
-    visited[startYInt * width + startXInt] = 1;
-
-    // Manhattan distance threshold: tolerance * 3 (since there are 3 channels and each channel is up to 255)
-    const maxDist = tolerance * 3;
-
-    const dx = [0, 0, 1, -1];
-    const dy = [1, -1, 0, 0];
-
-    while (head < tail) {
-      const cx = queueX[head];
-      const cy = queueY[head];
-      head++;
-
-      const currentIdx = (cy * width + cx) * 4;
-
-      canvasData[currentIdx + 3] = 0; // Set Alpha to 0
-
-      for (let i = 0; i < 4; i++) {
-        const nx = cx + dx[i];
-        const ny = cy + dy[i];
-
-        if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-          const nIdx = ny * width + nx;
-          if (visited[nIdx] === 0) {
-            visited[nIdx] = 1;
-
-            const pixelOffset = nIdx * 4;
-            const pr = origData.data[pixelOffset];
-            const pg = origData.data[pixelOffset + 1];
-            const pb = origData.data[pixelOffset + 2];
-
-            const dist = Math.abs(pr - tr) + Math.abs(pg - tg) + Math.abs(pb - tb);
-            if (dist <= maxDist) {
-              queueX[tail] = nx;
-              queueY[tail] = ny;
-              tail++;
-            }
-          }
-        }
-      }
+    if (isPanning.current) {
+      const nextPan = {
+        x: e.clientX - panStart.current.x,
+        y: e.clientY - panStart.current.y,
+      };
+      panRef.current = nextPan;
+      setPan(nextPan);
+      return;
     }
 
-    ctx.putImageData(canvasImgData, 0, 0);
-    saveHistory();
-    toast.success('تم مسح المنطقة اللونية');
+    if (!isDrawing.current || !lastPos.current) return;
+
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    applyStrokeSegment(lastPos.current.x, lastPos.current.y, x, y);
+    lastPos.current = { x, y };
   };
 
   const handleSave = async () => {
@@ -628,113 +773,112 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
     }
   };
 
+  const isBrushTool = tool === 'erase' || tool === 'restore' || tool === 'defringe';
+  const zoomPercent = Math.round(scale * 100);
+  const effectiveOriginalSrc = element.originalImageSrc || element.imageSrc;
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-4xl w-[90vw] h-[85vh] flex flex-col p-0 gap-0 bg-card border border-border/80 dark:border-white/10 rounded-xl shadow-fluent-16 overflow-hidden fluent-specular"
+        className="sm:max-w-5xl w-[94vw] h-[88vh] flex flex-col p-0 gap-0 bg-card border border-border/80 dark:border-white/10 rounded-xl shadow-fluent-16 overflow-hidden fluent-specular"
         dir="rtl"
         showCloseButton={false}
       >
         <DialogHeader
-          className="p-4 border-b border-border/40 shrink-0 flex flex-row items-center justify-between"
+          className="px-4 py-3 border-b border-border/40 shrink-0 flex flex-row items-center justify-between gap-3"
           onMouseEnter={() => setCursorPos((p) => ({ ...p, visible: false }))}
         >
           <div className="min-w-0">
-            <DialogTitle className="text-sm font-bold">تعديل القص يدوياً</DialogTitle>
+            <DialogTitle className="text-sm font-bold">تعديل العزل يدوياً</DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-              امسح أو استعد أجزاء الخلفية
+              امسح أو استعد أجزاء الخلفية بدقة
             </DialogDescription>
           </div>
-          <DialogCloseButton />
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!originalImage}
+              aria-pressed={isComparingOriginal}
+              onPointerDown={startHoldCompare}
+              title="اضغط مطولاً أو اضغط \ لمقارنة الأصل"
+              className={cn(
+                'h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-md border-border/70 cursor-pointer select-none',
+                isComparingOriginal &&
+                  'bg-primary-action text-primary-foreground border-transparent',
+              )}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" weight="regular" />
+              <span>مقارنة الأصل</span>
+            </Button>
+            <DialogCloseButton />
+          </div>
         </DialogHeader>
 
-        <div className="flex flex-1 overflow-hidden">
+        <div className="flex flex-1 min-h-0 overflow-hidden">
           {/* الأدوات - Sidebar */}
           <div
-            // عقد الاتجاه: border-e منطقي يحل محل الثلاثية الفيزيائية
-            // (border-l + rtl:border-l + ltr:border-r) — الفاصل على جهة النهاية
-            // في كلا الاتجاهين تلقائياً.
-            className="w-56 border-e border-border/40 bg-muted/10 p-4 flex flex-col gap-5 shrink-0 overflow-y-auto"
+            className="w-60 border-e border-border/40 bg-muted/10 p-3.5 flex flex-col gap-4 shrink-0 overflow-y-auto custom-scrollbar"
             onMouseEnter={() => setCursorPos((p) => ({ ...p, visible: false }))}
           >
-            <div className="space-y-2">
-              <span className="text-xs font-bold text-muted-foreground block mb-2">نوع الأداة</span>
-              <Button
-                variant={tool === 'erase' ? 'default' : 'outline'}
-                className={cn(
-                  'w-full justify-start h-8 text-xs font-semibold gap-2 cursor-pointer rounded-md',
-                  tool === 'erase' && 'bg-primary-action text-primary-foreground',
-                )}
-                onClick={() => setTool('erase')}
-              >
-                <Eraser className="w-4 h-4 shrink-0" weight={tool === 'erase' ? 'fill' : 'bold'} />
-                ممحاة
-              </Button>
-              <Button
-                variant={tool === 'defringe' ? 'default' : 'outline'}
-                className={cn(
-                  'w-full justify-start h-8 text-xs font-semibold gap-2 cursor-pointer rounded-md',
-                  tool === 'defringe' && 'bg-primary-action text-primary-foreground',
-                )}
-                onClick={() => setTool('defringe')}
-              >
-                <PaintBucket
-                  className="w-4 h-4 shrink-0"
-                  weight={tool === 'defringe' ? 'fill' : 'bold'}
-                />
-                تشذيب الحواف
-              </Button>
-              <Button
-                variant={tool === 'restore' ? 'default' : 'outline'}
-                className={cn(
-                  'w-full justify-start h-8 text-xs font-semibold gap-2 cursor-pointer rounded-md',
-                  tool === 'restore' && 'bg-primary-action text-primary-foreground',
-                )}
-                onClick={() => setTool('restore')}
-              >
-                <PaintBrush
-                  className="w-4 h-4 shrink-0"
-                  weight={tool === 'restore' ? 'fill' : 'bold'}
-                />
-                استرجاع
-              </Button>
-              <Button
-                variant={tool === 'magic' ? 'default' : 'outline'}
-                className={cn(
-                  'w-full justify-start h-8 text-xs font-semibold gap-2 cursor-pointer rounded-md',
-                  tool === 'magic' && 'bg-primary-action text-primary-foreground',
-                )}
-                onClick={() => setTool('magic')}
-              >
-                <Sparkle className="w-4 h-4 shrink-0" weight={tool === 'magic' ? 'fill' : 'bold'} />
-                تحديد ذكي
-              </Button>
-              <Button
-                variant={tool === 'pan' ? 'default' : 'outline'}
-                className={cn(
-                  'w-full justify-start h-8 text-xs font-semibold gap-2 cursor-pointer rounded-md',
-                  tool === 'pan' && 'bg-primary-action text-primary-foreground',
-                )}
-                onClick={() => setTool('pan')}
-              >
-                <Hand className="w-4 h-4 shrink-0" weight={tool === 'pan' ? 'fill' : 'bold'} />
-                تحريك
-              </Button>
+            <div className="space-y-1.5">
+              <span className="text-xs font-bold text-muted-foreground block mb-1.5">الأداة</span>
+              {TOOL_ITEMS.map((item) => {
+                const IconComp = item.icon;
+                const active = tool === item.id;
+                return (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant={active ? 'default' : 'outline'}
+                    aria-pressed={active}
+                    className={cn(
+                      'w-full justify-between h-8 text-xs font-semibold cursor-pointer rounded-md px-2.5',
+                      active
+                        ? 'bg-primary-action hover:bg-primary-action-hover text-primary-foreground border-transparent'
+                        : 'border-border/70 hover:bg-muted/60',
+                    )}
+                    onClick={() => setTool(item.id)}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <IconComp className="w-4 h-4 shrink-0" weight={active ? 'fill' : 'bold'} />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <kbd
+                      className={cn(
+                        'text-micro font-mono px-1 py-0.5 rounded-sm leading-none',
+                        active
+                          ? 'bg-primary-foreground/20 text-primary-foreground'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                      dir="ltr"
+                    >
+                      {item.shortcut}
+                    </kbd>
+                  </Button>
+                );
+              })}
             </div>
 
-            {/* فحص نقاء العزل بخلفيات ملونة */}
+            {/* فحص نقاء العزل بخلفيات ملونة وقناع كشف الحواف */}
             <div className="space-y-2 bg-background p-3 rounded-md border border-border/40">
               <span className="text-xs font-bold text-foreground/80 block">خلفية المعاينة</span>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-5 gap-1.5">
                 {[
                   {
-                    id: 'checker',
+                    id: 'checker' as const,
                     label: 'شفاف',
                     bg: `repeating-conic-gradient(${previewChecker()} 0% 25%, transparent 0% 50%)`,
                   },
-                  { id: 'white', label: 'أبيض', bg: previewWhite() },
-                  { id: 'black', label: 'أسود', bg: previewBlack() },
-                  { id: 'blue', label: 'أزرق', bg: previewBlue() },
+                  { id: 'white' as const, label: 'أبيض', bg: previewWhite() },
+                  { id: 'black' as const, label: 'أسود', bg: previewBlack() },
+                  { id: 'blue' as const, label: 'أزرق', bg: previewBlue() },
+                  {
+                    id: 'overlay' as const,
+                    label: 'قناع أحمر',
+                    bg: previewOverlayMask(),
+                  },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -742,9 +886,9 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
                     title={item.label}
                     aria-label={item.label}
                     aria-pressed={previewBg === item.id}
-                    onClick={() => setPreviewBg(item.id as 'checker' | 'white' | 'black' | 'blue')}
+                    onClick={() => setPreviewBg(item.id)}
                     className={cn(
-                      'h-7 rounded-md border border-border/60 transition-colors flex items-center justify-center cursor-pointer shadow-2xs',
+                      'h-7 rounded-md border border-border/60 transition-colors flex items-center justify-center cursor-pointer shadow-2xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                       previewBg === item.id && 'ring-2 ring-primary border-primary font-bold',
                     )}
                     style={{
@@ -756,21 +900,30 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
               </div>
             </div>
 
-            {tool !== 'pan' && tool !== 'magic' && (
-              <div className="bg-background p-3 rounded-md border border-border/40">
+            {isBrushTool && (
+              <div className="bg-background p-3 rounded-md border border-border/40 space-y-3">
                 <FluentSliderField
                   label="حجم الفرشاة"
                   value={brushSize}
-                  min={5}
-                  max={150}
+                  min={BRUSH_MIN}
+                  max={BRUSH_MAX}
                   unit="px"
                   onChange={setBrushSize}
+                />
+                <FluentSliderField
+                  label="صلابة الفرشاة"
+                  value={brushHardness}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  defaultValue={75}
+                  onChange={setBrushHardness}
                 />
               </div>
             )}
 
             {tool === 'magic' && (
-              <div className="bg-background p-3 rounded-md border border-border/40">
+              <div className="bg-background p-3 rounded-md border border-border/40 space-y-3">
                 <FluentSliderField
                   label="الفارق اللوني"
                   value={tolerance}
@@ -778,39 +931,123 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
                   max={100}
                   onChange={setTolerance}
                 />
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/30">
+                  <Label
+                    htmlFor="refine-magic-contiguous"
+                    className="text-xs font-medium text-foreground cursor-pointer"
+                  >
+                    منطقة متصلة فقط
+                  </Label>
+                  <Switch
+                    id="refine-magic-contiguous"
+                    checked={magicContiguous}
+                    onCheckedChange={setMagicContiguous}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/30">
+                  <Label
+                    htmlFor="refine-magic-feather"
+                    className="text-xs font-medium text-foreground cursor-pointer"
+                  >
+                    تنعيم الحواف
+                  </Label>
+                  <Switch
+                    id="refine-magic-feather"
+                    checked={magicFeather}
+                    onCheckedChange={setMagicFeather}
+                  />
+                </div>
               </div>
             )}
 
-            <div className="space-y-3 pt-4 border-t border-border/40 mt-auto">
-              <div className="flex gap-2" dir="ltr">
+            <div className="space-y-2.5 pt-3 border-t border-border/40 mt-auto">
+              {/* أدوات التكبير والتصغير والملاءمة */}
+              <div className="flex items-center gap-1" dir="ltr">
                 <Button
+                  type="button"
                   variant="outline"
                   size="icon"
-                  className="h-8 w-8 flex-1 border-border/60 hover:bg-muted cursor-pointer"
-                  onClick={() => setScale((s) => Math.min(s + 0.25, 5))}
-                  title="تكبير"
+                  aria-label="تصغير"
+                  className="h-8 w-8 shrink-0 border-border/60 hover:bg-muted cursor-pointer"
+                  disabled={scale <= REFINE_MIN_SCALE + 0.001}
+                  onClick={() => applyZoom(scaleRef.current / 1.25)}
+                  title="تصغير (-)"
+                >
+                  <MagnifyingGlassMinus className="text-muted-foreground w-4 h-4 shrink-0" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label="نسبة التكبير الحالية"
+                  className="h-8 flex-1 min-w-0 px-1 text-xs font-mono tabular-nums border-border/60 hover:bg-muted cursor-pointer"
+                  onClick={handleResetView}
+                  title="إعادة التكبير إلى 100% (0)"
+                >
+                  {zoomPercent}%
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="تكبير"
+                  className="h-8 w-8 shrink-0 border-border/60 hover:bg-muted cursor-pointer"
+                  disabled={scale >= REFINE_MAX_SCALE - 0.001}
+                  onClick={() => applyZoom(scaleRef.current * 1.25)}
+                  title="تكبير (+)"
                 >
                   <MagnifyingGlassPlus className="text-muted-foreground w-4 h-4 shrink-0" />
                 </Button>
                 <Button
+                  type="button"
                   variant="outline"
                   size="icon"
-                  className="h-8 w-8 flex-1 border-border/60 hover:bg-muted cursor-pointer"
-                  onClick={() => setScale((s) => Math.max(s - 0.25, 0.25))}
-                  title="تصغير"
+                  aria-label="ملاءمة العرض"
+                  className="h-8 w-8 shrink-0 border-border/60 hover:bg-muted cursor-pointer"
+                  onClick={handleResetView}
+                  title="ملاءمة العرض (0)"
                 >
-                  <MagnifyingGlassMinus className="text-muted-foreground w-4 h-4 shrink-0" />
+                  <ArrowsInLineHorizontal className="text-muted-foreground w-4 h-4 shrink-0" />
                 </Button>
               </div>
-              <Button
-                variant="outline"
-                className="w-full h-8 text-xs font-semibold gap-2 border-border/60 hover:bg-muted cursor-pointer"
-                onClick={handleUndo}
-                disabled={historyLength <= 1}
-              >
-                <ArrowCounterClockwise className="w-3.5 h-3.5 shrink-0" />
-                تراجع
-              </Button>
+
+              {/* تراجع / إعادة */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 text-xs font-semibold gap-1.5 border-border/60 hover:bg-muted cursor-pointer"
+                  onClick={handleUndo}
+                  disabled={!historyMeta.canUndo}
+                  title="تراجع (Ctrl+Z)"
+                >
+                  <ArrowUUpLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>تراجع</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 text-xs font-semibold gap-1.5 border-border/60 hover:bg-muted cursor-pointer"
+                  onClick={handleRedo}
+                  disabled={!historyMeta.canRedo}
+                  title="إعادة (Ctrl+Y)"
+                >
+                  <ArrowUUpRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>إعادة</span>
+                </Button>
+              </div>
+
+              {historyMeta.canReset && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full h-8 text-xs font-semibold gap-1.5 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                  onClick={handleResetEdits}
+                >
+                  <ArrowCounterClockwise className="w-3.5 h-3.5 shrink-0" />
+                  <span>إعادة التعيين</span>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -822,72 +1059,56 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
             style={{
               backgroundImage: `radial-gradient(circle, ${previewChecker()} 1px, transparent 1px)`,
               backgroundSize: '20px 20px',
-              cursor: tool === 'pan' || isSpacePressed ? 'grab' : 'crosshair',
+              cursor:
+                tool === 'pan' || isSpacePressed
+                  ? isPanningActive
+                    ? 'grabbing'
+                    : 'grab'
+                  : 'crosshair',
             }}
-            onMouseEnter={(e) => {
-              const rect = containerRef.current?.getBoundingClientRect();
-              if (rect) {
-                const cw = canvasRef.current?.clientWidth || 0;
-                const iw = originalImage?.width || 0;
-                const fitRatio = cw > 0 && iw > 0 ? cw / iw : 1;
-                setCursorPos({
-                  x: e.clientX - rect.left,
-                  y: e.clientY - rect.top,
-                  visible: true,
-                  fitRatio,
-                });
+            onPointerEnter={(e) => updateCursorOverlay(e.clientX, e.clientY, true)}
+            onPointerLeave={() => {
+              if (!isDrawing.current && !isPanning.current) {
+                setCursorPos((p) => ({ ...p, visible: false }));
               }
             }}
-            onMouseLeave={() => {
-              handlePointerUp();
-              setCursorPos((p) => ({ ...p, visible: false }));
-            }}
-            onMouseDown={handlePointerDown}
-            onMouseMove={(e) => {
-              const rect = containerRef.current?.getBoundingClientRect();
-              if (rect) {
-                const cw = canvasRef.current?.clientWidth || 0;
-                const iw = originalImage?.width || 0;
-                const fitRatio = cw > 0 && iw > 0 ? cw / iw : 1;
-                setCursorPos({
-                  x: e.clientX - rect.left,
-                  y: e.clientY - rect.top,
-                  visible: true,
-                  fitRatio,
-                });
-              }
-              handlePointerMove(e);
-            }}
-            onMouseUp={handlePointerUp}
-            onTouchStart={handlePointerDown}
-            onTouchMove={handlePointerMove}
-            onTouchEnd={() => {
-              handlePointerUp();
-              setCursorPos((p) => ({ ...p, visible: false }));
-            }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishActiveInteraction}
+            onPointerCancel={finishActiveInteraction}
           >
-            {/* Dynamic Brush Cursor Circle */}
-            {cursorPos.visible && tool !== 'pan' && tool !== 'magic' && (
+            {/* مؤشر الفرشاة المزدوج (الحجم الخارجي + دائرة الصلابة الداخلية) */}
+            {cursorPos.visible && isBrushTool && !isSpacePressed && (
               <div
-                className="absolute pointer-events-none rounded-full border border-white/90 shadow-[0_0_8px_rgba(0,0,0,0.6)] z-20 -translate-x-1/2 -translate-y-1/2"
+                aria-hidden="true"
+                className={cn(
+                  'absolute pointer-events-none rounded-full border border-foreground/85 shadow-sm z-10 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center',
+                  tool === 'erase' && 'bg-destructive/15',
+                  tool === 'defringe' && 'bg-primary/15',
+                  tool === 'restore' && 'bg-success/15',
+                )}
                 style={{
                   left: cursorPos.x,
                   top: cursorPos.y,
                   width: Math.max(6, brushSize * (cursorPos.fitRatio ?? 1) * scale),
                   height: Math.max(6, brushSize * (cursorPos.fitRatio ?? 1) * scale),
-                  backgroundColor:
-                    tool === 'erase'
-                      ? 'rgba(239,68,68,0.2)'
-                      : tool === 'defringe'
-                        ? 'rgba(168,85,247,0.2)'
-                        : 'rgba(34,197,94,0.2)',
                 }}
-              />
+              >
+                {brushHardness < 95 && (
+                  <div
+                    className="rounded-full border border-dashed border-foreground/60 pointer-events-none"
+                    style={{
+                      width: `${Math.max(10, brushHardness)}%`,
+                      height: `${Math.max(10, brushHardness)}%`,
+                    }}
+                  />
+                )}
+              </div>
             )}
 
-            {/* Background container for inspection */}
+            {/* حاوية المعاينة والتكبير */}
             <div
-              className="relative shadow-fluent-8 shadow-black/20 transition-transform duration-75 ease-out"
+              className="relative shadow-fluent-8 shadow-black/20 transition-transform duration-75 ease-out overflow-hidden"
               style={{
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
                 transformOrigin: 'center center',
@@ -908,49 +1129,76 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
                 pointerEvents: 'none',
                 maxWidth: '90%',
                 maxHeight: '90%',
-                aspectRatio: originalImage
-                  ? `${originalImage.width} / ${originalImage.height}`
-                  : 'auto',
+                aspectRatio: currentImage ? `${canvasW} / ${canvasH}` : 'auto',
               }}
             >
+              {/* طبقة الأصل السفلية للمقارنة السريعة أو وضع قناع كشف الحواف الأحمر */}
+              {(isComparingOriginal || previewBg === 'overlay') && effectiveOriginalSrc && (
+                <img
+                  src={effectiveOriginalSrc}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
+                />
+              )}
+
+              {previewBg === 'overlay' && !isComparingOriginal && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none"
+                  style={{ backgroundColor: previewOverlayMask() }}
+                />
+              )}
+
               <canvas
                 ref={canvasRef}
-                width={originalImage?.width || 300}
-                height={originalImage?.height || 150}
-                className="w-full h-full block object-contain"
+                width={canvasW}
+                height={canvasH}
+                className={cn(
+                  'relative w-full h-full block object-contain transition-opacity duration-100',
+                  isComparingOriginal && 'opacity-0',
+                )}
               />
             </div>
           </div>
         </div>
 
         <DialogFooter
-          className="p-3 border-t border-border/40 bg-card shrink-0 flex items-center justify-end gap-2"
+          className="px-4 py-3 border-t border-border/40 bg-card shrink-0 flex flex-row items-center justify-between sm:justify-between gap-3"
           onMouseEnter={() => setCursorPos((p) => ({ ...p, visible: false }))}
         >
-          <Button
-            variant="outline"
-            onClick={() => handleOpenChange(false)}
-            className="text-xs font-semibold h-8 px-4 rounded-md"
-          >
-            إلغاء
-          </Button>
-          <Button
-            onClick={handleSave}
-            disabled={isSaving || !originalImage}
-            className="text-xs font-semibold h-8 px-5 rounded-md shadow-xs bg-primary-action hover:bg-primary-action-hover text-primary-foreground gap-1.5"
-          >
-            {isSaving ? (
-              <>
-                <Spinner className="w-3.5 h-3.5" size={14} />
-                <span>جاري الحفظ ...</span>
-              </>
-            ) : (
-              <>
-                <FloppyDisk className="w-3.5 h-3.5 shrink-0" weight="bold" />
-                <span>حفظ</span>
-              </>
-            )}
-          </Button>
+          <span className="text-micro text-muted-foreground hidden sm:inline-block truncate">
+            [ / ] حجم الفرشاة · Space تحريك · Ctrl+Z تراجع · \ مقارنة الأصل
+          </span>
+          <div className="flex items-center gap-2 ms-auto">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => handleOpenChange(false)}
+              className="text-xs font-semibold h-8 px-4 rounded-md"
+            >
+              إلغاء
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || !originalImage}
+              className="text-xs font-semibold h-8 px-5 rounded-md shadow-xs bg-primary-action hover:bg-primary-action-hover text-primary-foreground gap-1.5"
+            >
+              {isSaving ? (
+                <>
+                  <Spinner className="w-3.5 h-3.5" size={14} />
+                  <span>جاري الحفظ ...</span>
+                </>
+              ) : (
+                <>
+                  <FloppyDisk className="w-3.5 h-3.5 shrink-0" weight="bold" />
+                  <span>حفظ</span>
+                </>
+              )}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

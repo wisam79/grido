@@ -194,3 +194,38 @@ export function captureSlotCrop(slotId: string) {
     },
   };
 }
+
+/** تثبيت هدف تعديل العزل اليدوي لخانة الكولاج لحظة فتح الحوار. */
+export function captureSlotRefine(slotId: string) {
+  const state = useEditorStore.getState();
+  const slot = state.slots.find((item) => item.id === slotId);
+  if (state.mode !== 'collage' || !slot?.imageSrc || !slot?.originalImageSrc) return null;
+  const { imageSrc, originalImageSrc } = slot;
+  const session = getDocumentSession();
+  let closed = false;
+
+  return {
+    element: {
+      id: slot.id,
+      imageSrc,
+      originalImageSrc,
+    },
+    cancel: () => {
+      closed = true;
+    },
+    onSave: (newImageSrc: string, isActive?: () => boolean): boolean => {
+      if (closed || isActive?.() === false) return false;
+      if (getDocumentSession() !== session) return false;
+      const live = useEditorStore.getState();
+      if (live.mode !== 'collage') return false;
+      const liveSlot = live.slots.find((item) => item.id === slotId && item.imageSrc === imageSrc);
+      if (!liveSlot) return false;
+
+      closed = true;
+      live.updateSlot(slotId, { imageSrc: newImageSrc });
+      live.setLastEditedImage(newImageSrc);
+      live.pushHistory();
+      return true;
+    },
+  };
+}

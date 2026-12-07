@@ -26,11 +26,13 @@ import {
   Copy,
   Crop,
   Crosshair,
+  Eye,
   FlipHorizontal,
   FlipVertical,
   LockSimple,
   LockSimpleOpen,
   MagicWand,
+  PaintBrush,
   Sparkle,
   UserFocus,
   X,
@@ -46,7 +48,7 @@ import {
   getSlotRect,
   isBakedCollageLayout,
 } from '@/lib/canvas/collage-geometry';
-import { captureSlotCrop } from '@/lib/canvas/image-crop-commit';
+import { captureSlotCrop, captureSlotRefine } from '@/lib/canvas/image-crop-commit';
 import { mmToPx, pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { SLOT_MAX_ZOOM, SLOT_MIN_ZOOM } from '@/lib/export/export-primitives';
@@ -64,6 +66,9 @@ import type { CollageSlotSizeError } from '@/lib/store/slices/collage-slice';
 
 const CropDialog = lazy(() =>
   import('../dialogs/crop-dialog').then((module) => ({ default: module.CropDialog })),
+);
+const RefineBgDialog = lazy(() =>
+  import('../dialogs/refine-bg-dialog').then((module) => ({ default: module.RefineBgDialog })),
 );
 
 const SIZE_INPUT_CLASS =
@@ -459,8 +464,19 @@ export const SlotProperties = React.memo(function SlotProperties({
   );
   const [cropTarget, setCropTarget] = useState<ReturnType<typeof captureSlotCrop>>(null);
   useLayoutEffect(() => () => cropTarget?.cancel(), [cropTarget]);
+  const [refineTarget, setRefineTarget] = useState<ReturnType<typeof captureSlotRefine>>(null);
+  useLayoutEffect(() => () => refineTarget?.cancel(), [refineTarget]);
+  const compareCleanupRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      compareCleanupRef.current?.();
+      compareCleanupRef.current = null;
+    },
+    [],
+  );
   const [lockSlotAspect, setLockSlotAspect] = useState(false);
   const [autoFill, setAutoFill] = useState(isAutoFillGridEnabled);
+  const [isComparingOriginal, setIsComparingOriginal] = useState(false);
 
   const hasColorChanges =
     (slot.brightness ?? 100) !== 100 ||
@@ -753,6 +769,80 @@ export const SlotProperties = React.memo(function SlotProperties({
                     onCommit={() => useEditorStore.getState().pushHistory()}
                   />
                 </div>
+
+                {Boolean(
+                  slot.originalImageSrc &&
+                  (slot.originalImageSrc !== slot.imageSrc || isComparingOriginal),
+                ) && (
+                  <div className="space-y-1.5 pt-2 border-t border-border/40">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-md border-border/80 hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                        onClick={() => {
+                          onUpdate(slot.id, {
+                            imageSrc: slot.originalImageSrc,
+                            originalImageSrc: undefined,
+                            bgColor: 'transparent',
+                          });
+                          useEditorStore.getState().pushHistory();
+                          toast.success('تمت استعادة الصورة الأصلية');
+                        }}
+                        title="استعادة الصورة الأصلية"
+                      >
+                        <ArrowCounterClockwise className="w-3.5 h-3.5 shrink-0" weight="regular" />
+                        <span>استعادة الأصل</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-md border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/40 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer select-none active:bg-primary-action active:text-primary-foreground shadow-2xs"
+                        onPointerDown={() => {
+                          compareCleanupRef.current?.();
+                          const curr = slot.imageSrc;
+                          setIsComparingOriginal(true);
+                          onUpdate(slot.id, { imageSrc: slot.originalImageSrc });
+                          const restore = () => {
+                            setIsComparingOriginal(false);
+                            onUpdate(slot.id, { imageSrc: curr });
+                            cleanup();
+                          };
+                          const cleanup = () => {
+                            window.removeEventListener('pointerup', restore);
+                            window.removeEventListener('pointercancel', restore);
+                            window.removeEventListener('blur', restore);
+                            if (compareCleanupRef.current === cleanup) {
+                              compareCleanupRef.current = null;
+                            }
+                          };
+                          compareCleanupRef.current = cleanup;
+                          window.addEventListener('pointerup', restore);
+                          window.addEventListener('pointercancel', restore);
+                          window.addEventListener('blur', restore);
+                        }}
+                        title="اضغط مطولاً للمقارنة"
+                      >
+                        <Eye className="w-3.5 h-3.5 shrink-0" weight="regular" />
+                        <span>مقارنة الأصل</span>
+                      </Button>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full h-8 text-xs font-semibold transition-colors duration-200 flex items-center justify-center px-3 gap-1.5 cursor-pointer rounded-md border-border/70 hover:border-primary/50 bg-muted/20 hover:bg-muted/50 text-muted-foreground hover:text-foreground shadow-2xs"
+                      onClick={() => setRefineTarget(captureSlotRefine(slot.id))}
+                      title="تعديل العزل يدوياً"
+                    >
+                      <PaintBrush className="w-3.5 h-3.5 text-primary shrink-0" weight="regular" />
+                      <span>تعديل العزل يدوياً</span>
+                    </Button>
+                  </div>
+                )}
               </div>
             </FluentSection>
           ) : (
@@ -963,6 +1053,23 @@ export const SlotProperties = React.memo(function SlotProperties({
             imageSrc={cropTarget.imageSrc}
             originalImageSrc={cropTarget.originalImageSrc}
             onCropSave={cropTarget.onSave}
+          />
+        </Suspense>
+      )}
+
+      {/* حوار تعديل العزل يدوياً للخلية */}
+      {refineTarget && (
+        <Suspense fallback={null}>
+          <RefineBgDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) {
+                refineTarget.cancel();
+                setRefineTarget(null);
+              }
+            }}
+            element={refineTarget.element}
+            onSave={refineTarget.onSave}
           />
         </Suspense>
       )}

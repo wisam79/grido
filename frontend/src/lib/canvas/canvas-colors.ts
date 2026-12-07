@@ -128,6 +128,7 @@ export const previewWhite = () => css('--canvas-preview-white', '#ffffff');
 export const previewBlack = () => css('--canvas-preview-black', '#09090b');
 export const previewBlue = () => css('--canvas-preview-blue', '#1d4ed8');
 export const previewChecker = () => css('--canvas-preview-checker', '#80808033');
+export const previewOverlayMask = () => css('--canvas-preview-overlay', 'rgba(220, 38, 38, 0.45)');
 
 // ── Text Element Fallbacks ───────────────────────────────────────────────────
 /** اللون الافتراضي لعنصر النص (محتوى المستخدم – ليس UI) */
