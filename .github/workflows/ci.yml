@@ -10,9 +10,9 @@ permissions:
 # Single source of truth for toolchain versions (Dependabot watches the
 # actions; Go is pinned here, Node is pinned in .nvmrc for local/CI parity).
 env:
-  # 1.26.11 — govulncheck gate: GO-2026-6859 (net/http) fixed in 1.26.11؛
-  # ويتضمن إصلاحَي GO-2026-6809/6617 من 1.26.10/1.26.9. لا تنزل دون 1.26.11.
-  GO_VERSION: "1.26.11"
+  # 1.26.12 — govulncheck gate: GO-2026-7052/7051/7049/7039/7037 (net/http,
+  # mime/multipart) fixed in 1.26.12؛ مع إصلاحات 1.26.9–1.26.11 السابقة.
+  GO_VERSION: "1.26.12"
 
 on:
   push:
