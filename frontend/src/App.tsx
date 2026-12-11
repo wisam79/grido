@@ -353,7 +353,9 @@ export default function App() {
                     className="flex items-center gap-1 h-full title-bar-controls shrink-0"
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    <RailSettingsMenu className="h-7 w-7 lg:hidden" side="bottom" />
+                    {panelsHook.breakpoint === 'compact' && (
+                      <RailSettingsMenu className="h-7 w-7" side="bottom" />
+                    )}
 
                     <Button
                       variant="ghost"

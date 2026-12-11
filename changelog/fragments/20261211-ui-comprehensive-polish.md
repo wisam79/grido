@@ -2,6 +2,7 @@
 type: fix
 scope: ui
 related_files:
+  - frontend/src/App.tsx:356
   - frontend/src/components/editor/canvas/canvas-quick-bar.tsx:1
   - frontend/src/components/editor/canvas/image-crop-overlay.tsx:119
   - frontend/src/components/editor/canvas/editor-canvas.tsx:605
