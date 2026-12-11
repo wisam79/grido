@@ -4,9 +4,17 @@ import { useShallow } from 'zustand/react/shallow';
 import { OpenFile, SaveImageFromBase64 } from '@bindings/grido/app';
 
 import { requestStickerReedit } from '@/components/editor/dialogs/sticker-reedit-bus';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/huge-icon';
+import { Image as ImageIcon, SquaresFour, UploadSimple } from '@/components/ui/icons';
 import { guideCenter, guideEdge } from '@/lib/canvas/canvas-colors';
 import { useCanvasInteraction } from '@/lib/canvas/canvas-interaction-store';
+import {
+  getCollageGeometry,
+  getSlotRect,
+  isBakedCollageLayout,
+} from '@/lib/canvas/collage-geometry';
+import { getElementVisualBox } from '@/lib/canvas/element-geometry';
 import { commitImageElementCrop } from '@/lib/canvas/image-crop-commit';
 import { DEFAULT_DPI, formatGuideMeasurement, pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
@@ -76,6 +84,83 @@ const CanvasActiveSnapGuides = React.memo(function CanvasActiveSnapGuides({
   );
 });
 
+const CanvasDropHighlightOverlay = React.memo(function CanvasDropHighlightOverlay({
+  printMode,
+  isDraggingOverCanvas,
+  mode,
+  dropTargetSlotId,
+  slots,
+  canvasWidth,
+  canvasHeight,
+  displayW,
+  displayH,
+  collageMargin,
+  collageGap,
+  collageTemplate,
+}: {
+  printMode: boolean;
+  isDraggingOverCanvas: boolean;
+  mode: 'single' | 'collage';
+  dropTargetSlotId: string | null;
+  slots: ReturnType<typeof useEditorStore.getState>['slots'];
+  canvasWidth: number;
+  canvasHeight: number;
+  displayW: number;
+  displayH: number;
+  collageMargin: number;
+  collageGap: number;
+  collageTemplate: ReturnType<typeof useEditorStore.getState>['collageTemplate'];
+}) {
+  const dropTargetShapeId = useCanvasInteraction((s) => s.dropTargetShapeId);
+  if (printMode || !isDraggingOverCanvas) return null;
+
+  if (mode === 'collage' && dropTargetSlotId && canvasWidth > 0 && canvasHeight > 0) {
+    const targetSlot = slots.find((slot) => slot.id === dropTargetSlotId);
+    if (targetSlot) {
+      const geometry = getCollageGeometry(
+        canvasWidth,
+        canvasHeight,
+        collageMargin,
+        collageGap,
+        isBakedCollageLayout(collageTemplate),
+      );
+      const rect = getSlotRect(targetSlot, geometry);
+      const scaleX = displayW / canvasWidth;
+      const scaleY = displayH / canvasHeight;
+      return (
+        <div
+          dir="rtl"
+          className="absolute pointer-events-none z-(--z-canvas-overlay) border-2 border-dashed border-primary bg-primary/15 rounded-md flex items-center justify-center p-2"
+          style={{
+            left: rect.left * scaleX,
+            top: rect.top * scaleY,
+            width: rect.width * scaleX,
+            height: rect.height * scaleY,
+          }}
+        >
+          <span className="bg-card/95 border border-primary/40 shadow-fluent-8 rounded-full px-3 py-1 text-mini font-bold text-primary font-cairo whitespace-nowrap">
+            إفلات الصورة في هذه الخانة
+          </span>
+        </div>
+      );
+    }
+  }
+
+  if (mode === 'single' && dropTargetShapeId) return null;
+
+  return (
+    <div
+      dir="rtl"
+      className="absolute inset-0 pointer-events-none z-(--z-canvas-overlay) border-2 border-dashed border-primary bg-primary/10 rounded-md flex items-center justify-center"
+    >
+      <div className="flex items-center gap-2 bg-card/95 border border-primary/40 shadow-fluent-8 rounded-full px-4 py-1.5 text-xs font-bold text-primary font-cairo">
+        <UploadSimple aria-hidden="true" className="w-4 h-4 shrink-0" weight="bold" />
+        <span>أفلت الصور هنا للإدراج</span>
+      </div>
+    </div>
+  );
+});
+
 export interface EditorCanvasProps {
   printMode?: boolean;
   onOpenFile?: () => void;
@@ -84,7 +169,7 @@ export interface EditorCanvasProps {
 
 export const EditorCanvas = React.memo(
   React.forwardRef<HTMLDivElement, EditorCanvasProps>(function EditorCanvas(
-    { printMode = false, onOpenFile: _onOpenFile, onOpenTemplates: _onOpenTemplates },
+    { printMode = false, onOpenFile, onOpenTemplates },
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -152,6 +237,9 @@ export const EditorCanvas = React.memo(
     // الحسابات فقط، ولا يُلوّث باقي الـ sub-tree
     const mode = useEditorStore((s) => s.mode);
     const elements = useEditorStore((s) => s.elements);
+    const slots = useEditorStore((s) => s.slots);
+    const selectedId = useEditorStore((s) => s.selectedId);
+    const selectedIds = useEditorStore((s) => s.selectedIds);
     const editingTextId = useEditorStore((s) => s.editingTextId);
     const canvasWidth = useEditorStore((s) => s.canvasWidth);
     const canvasHeight = useEditorStore((s) => s.canvasHeight);
@@ -159,6 +247,8 @@ export const EditorCanvas = React.memo(
     const template = useEditorStore((s) => s.template);
     const printSettings = useEditorStore((s) => s.printSettings);
     const collageMargin = useEditorStore((s) => s.collageMargin);
+    const collageGap = useEditorStore((s) => s.collageGap);
+    const collageTemplate = useEditorStore((s) => s.collageTemplate);
 
     // 🧭 محرك Viewport الكانفاس الحقيقي (Option B: Full-Viewport Konva Stage)
     const {
@@ -211,10 +301,15 @@ export const EditorCanvas = React.memo(
       useUserGuides(innerRef, displayW, displayH, printMode, elements);
 
     // 🧭 منطق إسقاط الصور (كان مضمّناً في هذا الملف)
-    const { isLoading, setIsLoading, handleDragOver, handleDragLeave, handleDrop } = useImageDrop(
-      innerRef,
-      !printMode,
-    );
+    const {
+      isLoading,
+      isDraggingOverCanvas,
+      dropTargetSlotId,
+      setIsLoading,
+      handleDragOver,
+      handleDragLeave,
+      handleDrop,
+    } = useImageDrop(innerRef, !printMode);
 
     const widthMM = useMemo(() => {
       if (mode === 'single' && template) return template.widthMM;
@@ -255,6 +350,83 @@ export const EditorCanvas = React.memo(
       }
       return 0;
     }, [mode, collageMargin, canvasHeight, displayH, printSettings?.marginMM, heightMM]);
+
+    const { hSelectionBounds, vSelectionBounds } = useMemo(() => {
+      if (
+        !showRuler ||
+        printMode ||
+        displayW <= 0 ||
+        displayH <= 0 ||
+        canvasWidth <= 0 ||
+        canvasHeight <= 0
+      ) {
+        return { hSelectionBounds: null, vSelectionBounds: null };
+      }
+      const activeIds = selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
+      if (activeIds.length === 0) {
+        return { hSelectionBounds: null, vSelectionBounds: null };
+      }
+
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+
+      if (mode === 'collage') {
+        const hasPhysicalLayout = isBakedCollageLayout(collageTemplate);
+        const geo = getCollageGeometry(
+          canvasWidth,
+          canvasHeight,
+          collageMargin,
+          collageGap,
+          hasPhysicalLayout,
+        );
+        const sx = displayW / canvasWidth;
+        const sy = displayH / canvasHeight;
+        for (const slot of slots) {
+          if (!activeIds.includes(slot.id)) continue;
+          const rect = getSlotRect(slot, geo);
+          minX = Math.min(minX, rect.left * sx);
+          minY = Math.min(minY, rect.top * sy);
+          maxX = Math.max(maxX, (rect.left + rect.width) * sx);
+          maxY = Math.max(maxY, (rect.top + rect.height) * sy);
+        }
+      } else {
+        for (const el of elements) {
+          if (!activeIds.includes(el.id)) continue;
+          const vb = getElementVisualBox(el, canvasWidth, canvasHeight);
+          minX = Math.min(minX, vb.x * displayW);
+          minY = Math.min(minY, vb.y * displayH);
+          maxX = Math.max(maxX, (vb.x + vb.width) * displayW);
+          maxY = Math.max(maxY, (vb.y + vb.height) * displayH);
+        }
+      }
+
+      if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+        return { hSelectionBounds: null, vSelectionBounds: null };
+      }
+      return {
+        hSelectionBounds: { startPx: stagePos.x + minX, lengthPx: Math.max(1, maxX - minX) },
+        vSelectionBounds: { startPx: stagePos.y + minY, lengthPx: Math.max(1, maxY - minY) },
+      };
+    }, [
+      showRuler,
+      printMode,
+      displayW,
+      displayH,
+      canvasWidth,
+      canvasHeight,
+      selectedIds,
+      selectedId,
+      mode,
+      collageTemplate,
+      collageMargin,
+      collageGap,
+      slots,
+      elements,
+      stagePos.x,
+      stagePos.y,
+    ]);
 
     const cropElement: ImageElement | null = (() => {
       if (!cropTarget || printMode || mode !== 'single') return null;
@@ -383,7 +555,10 @@ export const EditorCanvas = React.memo(
             if (parentGroup) {
               targetType = 'slot';
               targetId = parentGroup.id().replace('slot-', '');
-              selectElement(targetId);
+              const currentSelectedIds = useEditorStore.getState().selectedIds;
+              if (!currentSelectedIds.includes(targetId)) {
+                selectElement(targetId);
+              }
             }
           }
         }
@@ -416,6 +591,7 @@ export const EditorCanvas = React.memo(
           canvasPxW={canvasWidth}
           rulerUnit={rulerUnit}
           marginPxX={marginPxX}
+          hSelectionBounds={hSelectionBounds}
           onChangeRulerUnit={setRulerUnit}
           onStartDragHGuide={handleStartDragHGuide}
           onClearGuides={clearUserGuides}
@@ -437,7 +613,9 @@ export const EditorCanvas = React.memo(
             canvasPxH={canvasHeight}
             rulerUnit={rulerUnit}
             marginPxY={marginPxY}
+            vSelectionBounds={vSelectionBounds}
             onStartDragVGuide={handleStartDragVGuide}
+            lockUserGuides={lockUserGuides}
           />
 
           <div
@@ -492,13 +670,74 @@ export const EditorCanvas = React.memo(
               }}
             >
               {isLoading && (
-                <div className="absolute inset-0 z-(--z-canvas-overlay) flex flex-col items-center justify-center fluent-smoke-backdrop rounded-md gap-2 pointer-events-auto">
+                <div
+                  dir="rtl"
+                  role="status"
+                  aria-live="polite"
+                  className="absolute inset-0 z-(--z-canvas-overlay) flex flex-col items-center justify-center fluent-smoke-backdrop rounded-md gap-2 pointer-events-auto"
+                >
                   <Spinner className="w-8 h-8 text-primary" size={32} />
-                  <span className="text-xs font-bold text-white font-cairo">
+                  <span className="text-xs font-bold text-primary-foreground font-cairo">
                     جاري تجهيز الصورة ...
                   </span>
                 </div>
               )}
+
+              <CanvasDropHighlightOverlay
+                printMode={printMode}
+                isDraggingOverCanvas={isDraggingOverCanvas}
+                mode={mode}
+                dropTargetSlotId={dropTargetSlotId}
+                slots={slots}
+                canvasWidth={canvasWidth}
+                canvasHeight={canvasHeight}
+                displayW={displayW}
+                displayH={displayH}
+                collageMargin={collageMargin}
+                collageGap={collageGap}
+                collageTemplate={collageTemplate}
+              />
+
+              {!printMode &&
+                mode === 'single' &&
+                elements.length === 0 &&
+                !isLoading &&
+                !isDraggingOverCanvas &&
+                (onOpenFile || onOpenTemplates) && (
+                  <div
+                    dir="rtl"
+                    className="absolute inset-0 z-(--z-canvas-overlay) flex items-center justify-center pointer-events-none p-4"
+                  >
+                    <div className="pointer-events-auto max-w-[290px] rounded-xl border border-border/70 bg-card/92 backdrop-blur-md shadow-fluent-8 px-5 py-4 text-center font-cairo">
+                      <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <ImageIcon aria-hidden="true" className="w-5 h-5" weight="duotone" />
+                      </div>
+                      <p className="text-sm font-bold text-foreground">مساحة عمل فارغة</p>
+                      <p className="mt-1 text-mini text-muted-foreground leading-relaxed">
+                        اسحب صوراً هنا أو ابدأ بإدراج صورة أو اختيار قالب
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                        {onOpenFile && (
+                          <Button size="sm" onClick={onOpenFile} className="gap-1.5 cursor-pointer">
+                            <UploadSimple aria-hidden="true" className="w-3.5 h-3.5" />
+                            <span>إدراج صورة</span>
+                          </Button>
+                        )}
+                        {onOpenTemplates && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={onOpenTemplates}
+                            className="gap-1.5 cursor-pointer"
+                          >
+                            <SquaresFour aria-hidden="true" className="w-3.5 h-3.5" />
+                            <span>اختيار قالب</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
               <CanvasContextMenu
                 contextMenu={contextMenu}

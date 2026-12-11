@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
+import { FluentFilterChips } from '@/components/ui/blocks';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -34,14 +35,18 @@ import {
   ShapeIntersect,
   ShapeExclude,
   ImageStack,
+  MagnifyingGlass,
+  Rows,
+  X,
 } from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { useStageRef } from '@/lib/canvas/stage-context';
 import { useEditorStore } from '@/lib/editor-store';
 import { canArrangeSelection } from '@/lib/selection-properties';
 import { cn } from '@/lib/utils';
 
-import { LayersList } from '../../properties/layers-list';
+import { LayersList, type LayerDensity, type LayerFilter } from '../../properties/layers-list';
 
 import type { BooleanOp } from '@/lib/canvas/path-boolean';
 import type { MergeResult, RasterizeResult } from '@/lib/store/slices/element';
@@ -143,6 +148,9 @@ export const FreeformLayersTab = React.memo(function FreeformLayersTab() {
 
   const stageRef = useStageRef();
   const [isRasterizing, setIsRasterizing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<LayerFilter>('all');
+  const [density, setDensity] = useState<LayerDensity>('compact');
 
   const hasElements = elements.length > 0;
   const hasMultipleSelected = selectedIds.length > 1;
@@ -196,7 +204,7 @@ export const FreeformLayersTab = React.memo(function FreeformLayersTab() {
     setIsRasterizing(true);
     try {
       const result = await rasterizeSelected(stageRef.current);
-      if (result === 'ok') toast.success('طُسّلت الطبقات في صورة واحدة');
+      if (result === 'ok') toast.success('سُطّحت الطبقات في صورة واحدة');
       else toast.error(RASTERIZE_MESSAGES[result]);
     } finally {
       setIsRasterizing(false);
@@ -232,7 +240,7 @@ export const FreeformLayersTab = React.memo(function FreeformLayersTab() {
   return (
     <div
       data-testid="studio-layers-panel"
-      className="flex flex-col gap-2 font-cairo select-none animate-in fade-in duration-150"
+      className="flex flex-col gap-2 font-cairo select-none motion-safe:animate-in motion-safe:fade-in duration-150"
       dir="rtl"
     >
       {/* 🎛️ شريط أدوات الطبقات الموحد الرشيق */}
@@ -393,7 +401,7 @@ export const FreeformLayersTab = React.memo(function FreeformLayersTab() {
 
       {/* 🧭 شريط المحاذاة المشروط: يظهر فقط عند وجود عناصر محددة بتصميم رشيق مدمج */}
       {hasSelection && (
-        <div className="flex items-center justify-between h-8 px-1 rounded-md border border-border/60 bg-card/40 animate-in fade-in duration-150">
+        <div className="flex items-center justify-between h-8 px-1 rounded-md border border-border/60 bg-card/40 motion-safe:animate-in motion-safe:fade-in duration-150">
           <div className="flex items-center gap-0.5">
             <QuickActionBtn
               content={
@@ -476,8 +484,57 @@ export const FreeformLayersTab = React.memo(function FreeformLayersTab() {
         </div>
       )}
 
+      {/* 🔍 بحث وتصفية وكثافة قائمة الطبقات */}
+      {hasElements && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1">
+            <div className="relative flex-1 min-w-0">
+              <MagnifyingGlass
+                aria-hidden="true"
+                className="w-3.5 h-3.5 text-muted-foreground absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث في الطبقات..."
+                aria-label="ابحث في الطبقات"
+                className="h-8 ps-8 pe-7 text-xs rounded-md"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="مسح البحث"
+                  className="absolute end-1 top-1/2 -translate-y-1/2 h-6 w-6 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <QuickActionBtn
+              content={density === 'comfortable' ? 'عرض مدمج' : 'عرض تفصيلي بالأبعاد'}
+              onClick={() => setDensity((d) => (d === 'compact' ? 'comfortable' : 'compact'))}
+              className={density === 'comfortable' ? 'bg-accent text-foreground' : undefined}
+            >
+              <Rows className="w-3.5 h-3.5" />
+            </QuickActionBtn>
+          </div>
+          <FluentFilterChips<LayerFilter>
+            value={typeFilter}
+            onChange={setTypeFilter}
+            ariaLabel="تصفية الطبقات حسب النوع"
+            options={[
+              { id: 'all', label: 'الكل' },
+              { id: 'image', label: 'صور' },
+              { id: 'text', label: 'نصوص' },
+              { id: 'shape', label: 'أشكال' },
+            ]}
+          />
+        </div>
+      )}
+
       {/* 📜 قائمة الطبقات الكاملة بنمط مستقل يملأ الارتفاع المتاح */}
-      <LayersList standalone />
+      <LayersList standalone searchQuery={searchQuery} typeFilter={typeFilter} density={density} />
     </div>
   );
 });

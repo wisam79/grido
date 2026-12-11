@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useEffect } from 'react';
 
 import { WindowSnapAssist } from '../../../../wailsjs/runtime/runtime';
 
@@ -28,6 +28,8 @@ export function WindowControls({
       snapTimerRef.current = null;
     }
   }, []);
+
+  useEffect(() => clearSnapTimer, [clearSnapTimer]);
 
   const handleMaximizeMouseEnter = useCallback(() => {
     clearSnapTimer();
@@ -65,6 +67,7 @@ export function WindowControls({
         aria-label="تصغير"
       >
         <svg
+          aria-hidden="true"
           width="10"
           height="10"
           viewBox="0 0 10 10"
@@ -101,6 +104,7 @@ export function WindowControls({
         {isMaximized ? (
           // أيقونة الاستعادة (Restore - مربعان متراكبان)
           <svg
+            aria-hidden="true"
             width="10"
             height="10"
             viewBox="0 0 10 10"
@@ -121,6 +125,7 @@ export function WindowControls({
         ) : (
           // أيقونة التكبير (Maximize - مربع واحد)
           <svg
+            aria-hidden="true"
             width="10"
             height="10"
             viewBox="0 0 10 10"
@@ -137,9 +142,11 @@ export function WindowControls({
         type="button"
         onClick={onClose}
         className="w-[46px] h-full flex items-center justify-center text-foreground/80 hover:text-white hover:bg-window-close active:bg-window-close-active transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+        title="إغلاق"
         aria-label="إغلاق"
       >
         <svg
+          aria-hidden="true"
           width="10"
           height="10"
           viewBox="0 0 10 10"

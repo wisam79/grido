@@ -175,7 +175,7 @@ export const GradientPicker = ({
             {/* وحدة التدرج الموحدة الفاخرة (شريط معاينة زجاجي + مقابض لونية متناسقة) */}
             <div className="p-2 rounded-md bg-background/50 border border-border/60 shadow-2xs space-y-2 fluent-specular">
               {/* شريط المعاينة التفاعلي الرشيق */}
-              <div className="relative h-7 w-full rounded-lg overflow-hidden border border-black/15 dark:border-white/20 shadow-inner">
+              <div className="relative h-7 w-full rounded-md overflow-hidden border border-black/15 dark:border-white/20">
                 <div
                   className="w-full h-full relative before:absolute before:inset-x-0 before:top-0 before:h-1/2 before:bg-gradient-to-b before:from-white/30 before:to-transparent before:pointer-events-none"
                   style={{ background: liveGradientCss }}
@@ -185,14 +185,14 @@ export const GradientPicker = ({
               {/* شريط التحكم اللوني المدمج والموزع بانتظام */}
               <div className="flex items-center justify-between gap-1.5">
                 {/* بداية التدرج */}
-                <div className="flex-1 flex items-center justify-between bg-muted/40 hover:bg-muted/70 px-2.5 py-1.5 rounded-lg border border-border/40 transition-colors min-w-0">
+                <div className="flex-1 flex items-center justify-between bg-muted/40 hover:bg-muted/70 px-2.5 py-1.5 rounded-md border border-border/40 transition-colors min-w-0">
                   <span className="text-mini font-bold text-muted-foreground">البداية</span>
                   <ColorField
                     color={stop1}
                     onChange={handleStop1Change}
                     onCommit={() => onCommitColor?.()}
                     swatchOnly
-                    className="w-6 h-6 rounded-md shadow-2xs border border-white/10"
+                    className="coarse-touch-target w-7 h-7 rounded-md shadow-2xs border border-border/70"
                     ariaLabel="لون بداية التدرج"
                   />
                 </div>
@@ -204,7 +204,7 @@ export const GradientPicker = ({
                       type="button"
                       aria-label="عكس الألوان"
                       onClick={handleReverseStops}
-                      className="w-8 h-8 rounded-lg bg-muted/50 hover:bg-primary/15 hover:text-primary text-muted-foreground border border-border/50 hover:border-primary/40 flex items-center justify-center transition-colors cursor-pointer shadow-2xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="coarse-touch-target w-8 h-8 rounded-md bg-muted/50 hover:bg-primary/15 hover:text-primary text-muted-foreground border border-border/50 hover:border-primary/40 flex items-center justify-center transition-colors cursor-pointer shadow-2xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                       title="عكس الألوان"
                     >
                       <ArrowsLeftRight className="w-3.5 h-3.5" weight="bold" />
@@ -216,14 +216,14 @@ export const GradientPicker = ({
                 </Tooltip>
 
                 {/* نهاية التدرج */}
-                <div className="flex-1 flex items-center justify-between bg-muted/40 hover:bg-muted/70 px-2.5 py-1.5 rounded-lg border border-border/40 transition-colors min-w-0">
+                <div className="flex-1 flex items-center justify-between bg-muted/40 hover:bg-muted/70 px-2.5 py-1.5 rounded-md border border-border/40 transition-colors min-w-0">
                   <span className="text-mini font-bold text-muted-foreground">النهاية</span>
                   <ColorField
                     color={stop2}
                     onChange={handleStop2Change}
                     onCommit={() => onCommitColor?.()}
                     swatchOnly
-                    className="w-6 h-6 rounded-md shadow-2xs border border-white/10"
+                    className="coarse-touch-target w-7 h-7 rounded-md shadow-2xs border border-border/70"
                     ariaLabel="لون نهاية التدرج"
                   />
                 </div>
@@ -236,6 +236,7 @@ export const GradientPicker = ({
                 <FluentSliderField
                   label="زاوية التدرج"
                   value={Math.round(((angle % 360) + 360) % 360)}
+                  defaultValue={135}
                   min={0}
                   max={360}
                   step={1}
@@ -261,7 +262,7 @@ export const GradientPicker = ({
                               onCommitAngle?.(deg);
                             }}
                             className={cn(
-                              'h-6 text-mini font-semibold rounded-md transition-colors cursor-pointer border flex items-center justify-center tabular-nums select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                              'coarse-touch-target h-7 text-mini font-semibold rounded-md transition-colors cursor-pointer border flex items-center justify-center tabular-nums select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                               isAngleActive
                                 ? 'bg-primary/20 text-primary border-primary/40 font-bold shadow-2xs'
                                 : 'bg-muted/40 hover:bg-muted text-muted-foreground border-border/40 hover:text-foreground',
@@ -325,19 +326,19 @@ export const GradientPicker = ({
                               onCommitColor?.();
                             }}
                             className={cn(
-                              'group relative w-full aspect-square rounded-lg p-[1.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center shadow-2xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
+                              'group relative w-full aspect-square rounded-md p-[1.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center shadow-2xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                               isSelected
-                                ? 'ring-2 ring-primary ring-offset-2 ring-offset-background scale-105 z-10 shadow-xs border border-primary'
+                                ? 'ring-2 ring-primary ring-offset-2 ring-offset-background scale-105 z-(--z-panel) shadow-xs border border-primary'
                                 : 'border border-black/10 dark:border-white/15 hover:border-primary/50',
                             )}
                             aria-label={preset.name}
                           >
                             <div
-                              className="w-full h-full rounded-md relative overflow-hidden flex items-center justify-center shadow-inner before:absolute before:inset-x-0 before:top-0 before:h-1/2 before:bg-gradient-to-b before:from-white/30 before:to-transparent before:pointer-events-none"
+                              className="w-full h-full rounded-sm relative overflow-hidden flex items-center justify-center before:absolute before:inset-x-0 before:top-0 before:h-1/2 before:bg-gradient-to-b before:from-white/30 before:to-transparent before:pointer-events-none"
                               style={{ background: bgCss }}
                             >
                               {isSelected && (
-                                <div className="w-3.5 h-3.5 rounded-full bg-black/60 backdrop-blur-xs flex items-center justify-center text-white border border-white/70 shadow-xs z-10 animate-in zoom-in-75 duration-150">
+                                <div className="w-4 h-4 rounded-full bg-popover/90 backdrop-blur-xs flex items-center justify-center text-popover-foreground border border-border shadow-xs z-(--z-panel) motion-safe:animate-in motion-safe:zoom-in-75 duration-150">
                                   <Check className="w-2.5 h-2.5" weight="bold" />
                                 </div>
                               )}

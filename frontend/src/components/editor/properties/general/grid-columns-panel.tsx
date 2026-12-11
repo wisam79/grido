@@ -330,6 +330,7 @@ export const GridColumnsPanel = React.memo(function GridColumnsPanel() {
                 <FluentSliderField
                   label="الشفافية"
                   value={Math.round(gridOpacity * 100)}
+                  defaultValue={50}
                   min={5}
                   max={100}
                   step={5}
@@ -360,7 +361,7 @@ export const GridColumnsPanel = React.memo(function GridColumnsPanel() {
         )}
 
         {activeGridTab === 'columns' && (
-          <div className="space-y-2.5 pt-1 animate-in fade-in duration-100">
+          <div className="space-y-2.5 pt-1 motion-safe:animate-in motion-safe:fade-in duration-100">
             {/* مفتاح تفعيل الأعمدة الرئيسي */}
             <FluentSettingRow
               label="إظهار الأعمدة"
@@ -374,7 +375,7 @@ export const GridColumnsPanel = React.memo(function GridColumnsPanel() {
             />
 
             {showColumns ? (
-              <div className="space-y-2.5 pt-1 animate-in fade-in duration-100">
+              <div className="space-y-2.5 pt-1 motion-safe:animate-in motion-safe:fade-in duration-100">
                 {/* صف عدد الأعمدة والهامش والتباعد */}
                 <div className="grid grid-cols-3 gap-2" dir="rtl">
                   <label
@@ -452,6 +453,7 @@ export const GridColumnsPanel = React.memo(function GridColumnsPanel() {
                           key={colorObj.hex}
                           type="button"
                           aria-label={colorObj.label}
+                          aria-pressed={isSelected}
                           title={colorObj.label}
                           onClick={() => setColumnsColor(colorObj.hex)}
                           className={cn(
@@ -476,7 +478,7 @@ export const GridColumnsPanel = React.memo(function GridColumnsPanel() {
         )}
 
         {activeGridTab === 'bleed' && (
-          <div className="space-y-2.5 pt-1 animate-in fade-in duration-100">
+          <div className="space-y-2.5 pt-1 motion-safe:animate-in motion-safe:fade-in duration-100">
             {/* مفتاح تفعيل خطوط النزيف والقص */}
             <FluentSettingRow
               label="إظهار هوامش القص"

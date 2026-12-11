@@ -21,6 +21,7 @@ import { WindowControls } from '@/components/editor/system/window-controls';
 import { WindowResizeHandles } from '@/components/editor/system/window-resize-handles';
 import { Toolbar } from '@/components/editor/toolbar/toolbar';
 import { AppDialogsHost } from '@/components/editor/workspace/app-dialogs-host';
+import { RailSettingsMenu } from '@/components/editor/workspace/rail-settings-menu';
 import { WorkspaceLayout } from '@/components/editor/workspace/workspace-layout';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Button } from '@/components/ui/button';
@@ -352,6 +353,8 @@ export default function App() {
                     className="flex items-center gap-1 h-full title-bar-controls shrink-0"
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
+                    <RailSettingsMenu className="h-7 w-7 lg:hidden" side="bottom" />
+
                     <Button
                       variant="ghost"
                       size="sm"
@@ -435,8 +438,12 @@ export default function App() {
               }
               floatingFeedback={
                 activeOperation && (!isInlineAiOperation || panelsHook.isZenMode) ? (
-                  <div className="absolute top-4 end-4 z-(--z-quick-bar) animate-in fade-in slide-in-from-top-2 duration-200 no-print flex items-center gap-2 bg-card h-8 ps-3 pe-1.5 rounded-lg border border-border/80 shadow-fluent-8 pointer-events-auto">
-                    <span className="w-2 h-2 rounded-full bg-muted-foreground animate-pulse shrink-0" />
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="absolute top-4 end-4 z-(--z-quick-bar) motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 duration-200 no-print flex items-center gap-2 bg-card h-8 ps-3 pe-1.5 rounded-lg border border-border/80 shadow-fluent-8 pointer-events-auto"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-muted-foreground motion-safe:animate-pulse shrink-0" />
                     <span className="text-xs font-bold text-foreground truncate max-w-xs">
                       {activeOperation.title}
                     </span>
@@ -445,7 +452,7 @@ export default function App() {
                         size="sm"
                         variant="ghost"
                         onClick={cancelActiveOperation}
-                        className="h-6 px-2 text-mini font-bold text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md cursor-pointer transition-colors"
+                        className="h-7 px-2 text-mini font-bold text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md cursor-pointer transition-colors"
                       >
                         إلغاء
                       </Button>

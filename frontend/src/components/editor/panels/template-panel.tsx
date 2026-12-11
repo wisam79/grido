@@ -360,7 +360,7 @@ export const TemplatePanel = React.memo(function TemplatePanel({
               إلغاء
             </AlertDialogCancel>
             <AlertDialogAction
-              className="cursor-pointer rounded-md h-8 text-xs font-semibold"
+              className="cursor-pointer rounded-md h-8 text-xs font-semibold bg-destructive-action hover:bg-destructive-action-hover text-destructive-foreground"
               onClick={() => {
                 if (pendingTemplate) setCollageTemplate(pendingTemplate);
                 setPendingTemplate(null);

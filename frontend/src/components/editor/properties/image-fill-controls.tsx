@@ -130,7 +130,7 @@ export function ImageFillControls({ value, onChange, onCommit }: ImageFillContro
           type="button"
           onClick={handlePick}
           disabled={isPicking}
-          className="w-full h-16 rounded-md border border-dashed border-border/80 hover:border-primary/50 bg-muted/30 hover:bg-primary/5 transition-colors cursor-pointer flex flex-col items-center justify-center gap-1 text-muted-foreground hover:text-primary disabled:opacity-60 disabled:cursor-wait"
+          className="w-full h-16 rounded-md border border-dashed border-border/80 hover:border-primary/50 bg-muted/30 hover:bg-primary/5 transition-colors cursor-pointer flex flex-col items-center justify-center gap-1 text-muted-foreground hover:text-primary disabled:opacity-60 disabled:cursor-wait focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
         >
           <ImageIcon className="w-4 h-4" weight="duotone" />
           <span className="text-xs font-semibold">
@@ -163,6 +163,7 @@ export function ImageFillControls({ value, onChange, onCommit }: ImageFillContro
             <FluentSliderField
               label="حجم النقش"
               value={Math.round((value.fillImageScale ?? TILE_SCALE_DEFAULT) * 100)}
+              defaultValue={Math.round(TILE_SCALE_DEFAULT * 100)}
               min={Math.round(TILE_SCALE_MIN * 100)}
               max={Math.round(TILE_SCALE_MAX * 100)}
               step={5}
@@ -178,6 +179,7 @@ export function ImageFillControls({ value, onChange, onCommit }: ImageFillContro
               <FluentSliderField
                 label="دوران الصورة"
                 value={Math.round(value.fillImageRotation ?? 0)}
+                defaultValue={0}
                 min={-180}
                 max={180}
                 step={1}
@@ -189,6 +191,7 @@ export function ImageFillControls({ value, onChange, onCommit }: ImageFillContro
                 <FluentSliderField
                   label="إزاحة أفقية"
                   value={Math.round((value.fillImageOffsetX ?? 0) * 100)}
+                  defaultValue={0}
                   min={-50}
                   max={50}
                   step={1}
@@ -199,6 +202,7 @@ export function ImageFillControls({ value, onChange, onCommit }: ImageFillContro
                 <FluentSliderField
                   label="إزاحة عمودية"
                   value={Math.round((value.fillImageOffsetY ?? 0) * 100)}
+                  defaultValue={0}
                   min={-50}
                   max={50}
                   step={1}

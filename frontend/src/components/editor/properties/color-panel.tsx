@@ -148,7 +148,7 @@ export function ColorField({
                       onChange(quick.hex);
                       onCommit?.(quick.hex);
                     }}
-                    className="group flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+                    className="coarse-touch-target group flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
                   >
                     <span
                       aria-hidden="true"
@@ -162,10 +162,8 @@ export function ColorField({
                     >
                       {isActive && (
                         <Check
-                          className={cn(
-                            'size-2.5',
-                            isLightSwatch ? 'text-slate-900' : 'text-white',
-                          )}
+                          className="size-2.5"
+                          style={{ color: isLightSwatch ? '#0f172a' : '#ffffff' }}
                           weight="bold"
                         />
                       )}
@@ -178,7 +176,7 @@ export function ColorField({
         </div>
       )}
       <PopoverContent
-        className="w-64 rounded-xl border border-border bg-popover/95 p-2.5 shadow-fluent-8 backdrop-blur-xl"
+        className="w-64 rounded-lg border border-border bg-popover/95 p-2.5 shadow-fluent-16 backdrop-blur-xl"
         sideOffset={8}
         align="start"
         collisionPadding={12}
@@ -570,7 +568,7 @@ export function ColorWheelPicker({
             onCommit?.('transparent');
           }}
           className={cn(
-            'w-8 h-8 rounded-md border flex items-center justify-center shrink-0 shadow-2xs cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:outline-none',
+            'w-8 h-8 rounded-md border flex items-center justify-center shrink-0 shadow-2xs cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
             isTransparent
               ? 'bg-card text-foreground border border-border/80 dark:border-white/15 font-bold shadow-xs ring-1 ring-primary/40'
               : 'border-border/80 bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground',
@@ -589,9 +587,9 @@ export function ColorWheelPicker({
             type="button"
             onClick={handleEyeDropper}
             className={cn(
-              'w-8 h-8 rounded-lg border border-border/80 bg-card hover:bg-muted/60 text-muted-foreground hover:text-primary transition-colors cursor-pointer flex items-center justify-center shrink-0 shadow-2xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:outline-none',
+              'w-8 h-8 rounded-md border border-border/80 bg-card hover:bg-muted/60 text-muted-foreground hover:text-primary transition-colors cursor-pointer flex items-center justify-center shrink-0 shadow-2xs focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
               isDropping &&
-                'border-primary bg-primary/15 text-primary ring-2 ring-primary/30 animate-pulse',
+                'border-primary bg-primary/15 text-primary ring-2 ring-primary/30 motion-safe:animate-pulse',
             )}
             title={
               isDropping ? 'انقر على أي نقطة بالشاشة لاختيار لونها (Esc للإلغاء)' : 'قطارة الشاشة'
@@ -603,7 +601,7 @@ export function ColorWheelPicker({
           </button>
         )}
 
-        <div className="flex-1 flex items-center gap-1.5 bg-input/90 border border-border/80 rounded-lg px-2.5 h-8 shadow-2xs focus-within:ring-2 focus-within:ring-primary focus-within:border-primary transition-colors">
+        <div className="flex-1 flex items-center gap-1.5 bg-input/90 border border-border/80 rounded-md px-2.5 h-8 shadow-2xs focus-within:ring-2 focus-within:ring-primary focus-within:border-primary transition-colors">
           <span className="text-xs font-bold text-muted-foreground/60 select-none">#</span>
           <input
             ref={hexInputRef}
@@ -630,7 +628,7 @@ export function ColorWheelPicker({
           <button
             type="button"
             onClick={handleCopyHex}
-            className="text-muted-foreground/50 hover:text-foreground transition-colors p-0.5"
+            className="coarse-touch-target h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
             title="نسخ اللون"
             aria-label="نسخ اللون"
           >

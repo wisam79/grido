@@ -14,6 +14,7 @@ import {
 import { Spinner } from '@/components/ui/huge-icon';
 import { UploadSimple, GridFour, Link, CaretRight, WarningCircle } from '@/components/ui/icons';
 import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
 import { computeSmartGridLayout } from '@/lib/canvas/grid-layout-math';
 import { useEditorStore } from '@/lib/editor-store';
 import { getDocumentSession } from '@/lib/io/document-session';
@@ -406,7 +407,7 @@ export const VdpImportDialog = React.memo(function VdpImportDialog({
                         onChange={(e) =>
                           setMapping((prev) => ({ ...prev, [field.id]: e.target.value }))
                         }
-                        className="flex-1 h-8 text-xs rounded-md bg-background border border-border/50 px-2 text-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex-1 h-8 text-xs rounded-md bg-background border border-border/50 px-2 text-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
                         aria-label={`عمود حقل ${field.label}`}
                       >
                         <option value="">— بدون ربط (يبقى الافتراضي) —</option>
@@ -452,18 +453,23 @@ export const VdpImportDialog = React.memo(function VdpImportDialog({
           )}
         </div>
 
-        <DialogFooter className="px-5 py-2.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
+        <DialogFooter className="px-5 py-2.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
           {isGenerating && dataset ? (
-            <div className="flex-1 space-y-1">
-              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full bg-primary rounded-full transition-[width] duration-200"
-                  style={{
-                    width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%`,
-                  }}
-                />
-              </div>
-              <p className="text-micro text-muted-foreground font-mono">
+            <div className="flex-1 space-y-1 min-w-[160px]">
+              {(() => {
+                const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+                return (
+                  <Progress
+                    value={pct}
+                    aria-label="تقدم توليد البطاقات"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={pct}
+                    className="h-1.5"
+                  />
+                );
+              })()}
+              <p role="status" className="text-micro text-muted-foreground font-mono">
                 جاري التوليد ({progress.done}/{progress.total}) ...
               </p>
             </div>
@@ -479,10 +485,9 @@ export const VdpImportDialog = React.memo(function VdpImportDialog({
               variant="outline"
               size="sm"
               onClick={closeAndReset}
-              disabled={isGenerating}
               className="h-8 px-3.5 text-xs font-semibold rounded-md cursor-pointer"
             >
-              إلغاء
+              {isGenerating ? 'إيقاف التوليد' : 'إلغاء'}
             </Button>
             <Button
               type="button"
@@ -493,12 +498,16 @@ export const VdpImportDialog = React.memo(function VdpImportDialog({
             >
               {isGenerating ? (
                 <>
-                  <Spinner className="w-3.5 h-3.5 animate-spin" />
+                  <Spinner className="w-3.5 h-3.5" size={14} />
                   <span>جاري التوليد ...</span>
                 </>
               ) : (
                 <>
-                  <CaretRight className="w-3.5 h-3.5" weight="bold" />
+                  <CaretRight
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 rtl:rotate-180"
+                    weight="bold"
+                  />
                   <span>توليد {dataset ? `(${dataset.rows.length})` : ''}</span>
                 </>
               )}

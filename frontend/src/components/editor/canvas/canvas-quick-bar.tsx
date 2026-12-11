@@ -306,22 +306,27 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
   };
 
   // جسم الشريط مشترك بين المسارين (الديناميكي والاحتياطي) — أرضية بطاقة صلبة ومحددة لمنع إجهاد الـ Compositor
-  const barBody = (
-    <div className="bg-card border border-border/60 shadow-fluent-8 rounded-lg px-1 py-0.5 flex items-center gap-0.5 text-muted-foreground fluent-specular max-w-full overflow-x-auto">
+  const renderBarBody = (tooltipSide: 'top' | 'bottom') => (
+    <div className="bg-card border border-border/60 shadow-fluent-8 rounded-lg px-1 py-0.5 flex items-center gap-1 text-muted-foreground fluent-specular max-w-full overflow-x-auto">
       {/* وضع الكولاج - الخلية المحددة */}
       {hasSlotSection && selectedSlot && (
         <QuickBarSlotSection
           slot={selectedSlot}
           onOpenFileForSlot={handleOpenFileForSlot}
           isBusy={isFileDialogOpen}
+          tooltipSide={tooltipSide}
         />
       )}
 
       {/* وضع التحديد المتعدد (Multi-Selection Mode) */}
-      {hasMultiSection && <QuickBarMultiSelectionSection selectedIds={selectedIds} />}
+      {hasMultiSection && (
+        <QuickBarMultiSelectionSection selectedIds={selectedIds} tooltipSide={tooltipSide} />
+      )}
 
       {/* وضع التعديل الحر - عنصر فردي */}
-      {hasElementSection && selectedElement && <QuickBarElementSection element={selectedElement} />}
+      {hasElementSection && selectedElement && (
+        <QuickBarElementSection element={selectedElement} tooltipSide={tooltipSide} />
+      )}
 
       <Tooltip>
         <TooltipTrigger asChild>
@@ -329,13 +334,13 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
             variant="ghost"
             size="sm"
             onClick={() => selectElement(null)}
-            className="h-7 w-7 p-0 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground ms-0.5 cursor-pointer"
-            aria-label="إغلاق الشريط"
+            className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground ms-0.5 cursor-pointer"
+            aria-label="إلغاء التحديد"
           >
             <X className="w-3 h-3" weight="regular" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">إغلاق الشريط</TooltipContent>
+        <TooltipContent side={tooltipSide}>إلغاء التحديد (Esc)</TooltipContent>
       </Tooltip>
     </div>
   );
@@ -350,9 +355,9 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
         ref={attachBar}
         dir="rtl"
         data-testid="canvas-quick-bar"
-        className="absolute top-3 left-1/2 -translate-x-1/2 z-(--z-quick-bar) pointer-events-auto no-print font-cairo select-none animate-in fade-in-50 slide-in-from-top-3 duration-200 max-w-[calc(100%-1.5rem)] invisible"
+        className="absolute top-3 left-1/2 -translate-x-1/2 z-(--z-quick-bar) pointer-events-auto no-print font-cairo select-none motion-safe:animate-in motion-safe:fade-in-50 motion-safe:slide-in-from-top-3 motion-safe:duration-200 max-w-[calc(100%-1.5rem)] invisible"
       >
-        {barBody}
+        {renderBarBody('bottom')}
       </div>
     );
     return overlayHost ? createPortal(legacyBar, overlayHost) : legacyBar;
@@ -452,17 +457,25 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
 
   const cw = canvasBox.width;
   const ch = canvasBox.height;
+  const hostW = overlayHost?.clientWidth ?? 0;
+  const hostH = overlayHost?.clientHeight ?? 0;
+  const rulerInset = showRuler ? 20 : 0;
+  const scrollbarInset = !printMode ? 20 : 0;
+  const availableW =
+    hostW > 48
+      ? Math.max(120, hostW - rulerInset - scrollbarInset - 2 * EDGE_PX)
+      : Math.max(120, cw - 2 * EDGE_PX);
 
-  // 📐 التموضع: أفقي فوق منتصف المرساة مقصوصاً بحدود الورقة؛ رأسي فوق المرساة
-  // أولاً، ثم تحتها إن ضاقت المساحة، ثم القِ بأعلى الورقة كحل أخير.
+  // 📐 التموضع: أفقي فوق منتصف المرساة مقصوصاً بالمساحة المرئية (لا يتقلص إلى
+  // عرض بطاقة الهوية الضيقة عند وجود مساحة حول الورقة)؛ رأسي فوق المرساة أولاً.
   const barW = barSize.w;
   const barH = barSize.h;
 
-  // 🛡️ عرض فعّال: الورقة الضيقة (هوية صغيرة) أضيق من الشريط أحياناً —
-  // القص القديم كان ينهار (الحد الأعلى < الأدنى) فيبرز الشريط يمين الورقة.
-  const effW = Math.min(barW, Math.max(0, cw - 2 * EDGE_PX));
+  const effW = Math.min(barW, availableW);
   let barLeft = anchor.left + anchor.width / 2 - effW / 2;
-  barLeft = Math.max(EDGE_PX, Math.min(barLeft, cw - effW - EDGE_PX));
+  if (cw >= effW + 2 * EDGE_PX) {
+    barLeft = Math.max(EDGE_PX, Math.min(barLeft, cw - effW - EDGE_PX));
+  }
 
   let barTop = anchor.top - barH - topClearancePx;
   let originY: 'bottom' | 'top' = 'bottom';
@@ -481,11 +494,7 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
   barTop += canvasBox.top;
 
   // تثبيت الشريط داخل المنطقة المرئية للحاوية (بعيداً عن المساطر 20px وأشرطة التمرير 20px)
-  const hostW = overlayHost?.clientWidth ?? 0;
-  const hostH = overlayHost?.clientHeight ?? 0;
   if (hostW > 48 && hostH > 48) {
-    const rulerInset = showRuler ? 20 : 0;
-    const scrollbarInset = !printMode ? 20 : 0;
     const minHostLeft = rulerInset + EDGE_PX;
     const maxHostRight = hostW - scrollbarInset - EDGE_PX;
     const minHostTop = rulerInset + EDGE_PX;
@@ -494,20 +503,22 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
     barTop = Math.max(minHostTop, Math.min(barTop, Math.max(minHostTop, maxHostBottom - barH)));
   }
 
+  const tooltipSide = originY === 'bottom' ? 'top' : 'bottom';
+
   const bar = (
     <div
       ref={attachBar}
       dir="rtl"
       data-testid="canvas-quick-bar"
-      className="absolute z-(--z-quick-bar) pointer-events-auto no-print font-cairo select-none animate-in fade-in-50 duration-150"
+      className="absolute z-(--z-quick-bar) pointer-events-auto no-print font-cairo select-none motion-safe:animate-in motion-safe:fade-in-50 motion-safe:duration-150"
       style={{
         left: `${barLeft}px`,
         top: `${barTop}px`,
-        maxWidth: `${Math.max(120, cw - 2 * EDGE_PX)}px`,
+        maxWidth: `${availableW}px`,
         transformOrigin: `${originY} center`,
       }}
     >
-      {barBody}
+      {renderBarBody(tooltipSide)}
     </div>
   );
 

@@ -35,6 +35,7 @@ import { classifySaveResult } from '@/lib/io/save-result';
 import { createLogger } from '@/lib/logger';
 import { triggerMemoryTrim } from '@/lib/memory-trim';
 import { MAX_BLEED_MM } from '@/lib/schema';
+import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import {
@@ -115,6 +116,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
   const [progress, setProgress] = useState(0);
   const [exportStep, setExportStep] = useState('');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [isExportError, setIsExportError] = useState(false);
   const [bleedMM, setBleedMM] = useState(0);
   const [showCropMarks, setShowCropMarks] = useState(false);
   const stageRef = useStageRef();
@@ -164,6 +166,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
     setProgress(0);
     setExportStep('');
     setExportMessage(null);
+    setIsExportError(false);
     SetTaskbarProgress(0, 'none').catch(() => {});
     isCancelledRef.current = !open;
     return () => {
@@ -211,6 +214,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
     setProgress(0);
     setExportStep('جاري فحص الصور...');
     setExportMessage(null);
+    setIsExportError(false);
     isCancelledRef.current = false;
     runTokenRef.current += 1;
     const myRun = runTokenRef.current;
@@ -218,6 +222,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
     const shouldStop = () =>
       signal.aborted || isCancelledRef.current || runTokenRef.current !== myRun;
     const showError = (message: string) => {
+      setIsExportError(true);
       setExportMessage(message);
       toast.error(message);
     };
@@ -652,7 +657,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
             <div
               role="group"
               aria-labelledby="export-format-label"
-              className={`grid gap-2 ${colorSpace === 'rgb' ? 'grid-cols-3' : 'grid-cols-1'}`}
+              className={`grid gap-2 ${colorSpace === 'rgb' ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}
             >
               {colorSpace === 'rgb' ? (
                 <>
@@ -678,6 +683,8 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               ) : (
                 <FormatOptionButton
                   selected
+                  disabled
+                  hint="مسار CMYK يُصدِّر TIFF فقط بدون ضغط فاقد"
                   title="TIFF"
                   subtitle="فصل أحبار حقيقي — بلا فقد"
                   onClick={() => {}}
@@ -775,7 +782,7 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           <div className="space-y-3">
             {(activeTemplate?.dpi || printSettings.dpi || 300) < 150 && (
               <div className="p-3 bg-destructive/10 border border-destructive/30 rounded-md text-xs text-destructive flex items-start gap-2">
-                <Warning className="shrink-0 mt-0.5 w-4 h-4" weight="duotone" />
+                <Warning aria-hidden="true" className="shrink-0 mt-0.5 w-4 h-4" weight="duotone" />
                 <span className="font-medium">
                   الدقة الحالية ({activeTemplate?.dpi || printSettings.dpi} DPI) منخفضة. يُفضل 300
                   DPI للطباعة.
@@ -785,7 +792,11 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
 
             {colorSpace === 'cmyk' && (
               <div className="p-2.5 bg-warning/10 border border-warning/20 rounded-md text-xs text-warning flex items-start gap-2">
-                <Warning className="text-warning shrink-0 mt-0.5 w-4 h-4" weight="duotone" />
+                <Warning
+                  aria-hidden="true"
+                  className="text-warning shrink-0 mt-0.5 w-4 h-4"
+                  weight="duotone"
+                />
                 <span className="font-medium">
                   CMYK لمطابع الأوفست — قد يختلف التباين عن المعاينة.
                 </span>
@@ -864,7 +875,15 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
           </div>
         )}
         {!loading && exportMessage && (
-          <p role="status" className="text-control text-foreground">
+          <p
+            role={isExportError ? 'alert' : 'status'}
+            className={cn(
+              'text-control rounded-md',
+              isExportError
+                ? 'bg-destructive/10 border border-destructive/20 px-2.5 py-1.5 text-destructive font-semibold'
+                : 'text-foreground',
+            )}
+          >
             {exportMessage}
           </p>
         )}

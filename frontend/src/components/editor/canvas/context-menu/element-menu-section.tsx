@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
 import { requestStickerReedit } from '@/components/editor/dialogs/sticker-reedit-bus';
+import { FluentKbd } from '@/components/ui/blocks/fluent-kbd';
 import { Spinner } from '@/components/ui/huge-icon';
 import {
   Copy,
@@ -16,6 +17,7 @@ import {
   ClipboardText,
   Sticker,
   Code,
+  ShapeIntersect,
 } from '@/components/ui/icons';
 import {
   canCopyStickerSvg,
@@ -109,17 +111,27 @@ export function ElementMenuSection({
   return (
     <div className="space-y-1">
       {imageShapePair && (
-        <button
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          className={lockableSpinnerClassName}
-          disabled={isMasking}
-          onClick={() => void triggerMaskImageWithShape()}
-        >
-          {isMasking ? <Spinner size={14} /> : <Crop size={14} weight="regular" />}
-          <span>قنّع الصورة بهذا الشكل</span>
-        </button>
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={lockableSpinnerClassName}
+            disabled={isMasking}
+            onClick={() => void triggerMaskImageWithShape()}
+          >
+            {isMasking ? (
+              <Spinner size={14} />
+            ) : (
+              <ShapeIntersect
+                className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
+                weight="bold"
+              />
+            )}
+            <span className="truncate flex-1">قنّع الصورة بهذا الشكل</span>
+          </button>
+          <div className={menuSeparatorClassName} role="separator" />
+        </>
       )}
       {/* قسم إعادة تحرير الملصق — للعناصر المدرجة من استوديو الملصقات فقط */}
       {imgEl?.stickerSource && (
@@ -289,7 +301,8 @@ export function ElementMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">نسخ</span>
+          <span className="truncate flex-1">نسخ</span>
+          <FluentKbd keys="Ctrl+C" className="ms-auto" />
         </button>
 
         <button
@@ -314,7 +327,8 @@ export function ElementMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">قص</span>
+          <span className="truncate flex-1">قص</span>
+          <FluentKbd keys="Ctrl+X" className="ms-auto" />
         </button>
 
         <button
@@ -331,7 +345,8 @@ export function ElementMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">لصق</span>
+          <span className="truncate flex-1">لصق</span>
+          <FluentKbd keys="Ctrl+V" className="ms-auto" />
         </button>
 
         <button
@@ -353,7 +368,8 @@ export function ElementMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">تكرار</span>
+          <span className="truncate flex-1">تكرار</span>
+          <FluentKbd keys="Ctrl+D" className="ms-auto" />
         </button>
 
         <button
@@ -409,7 +425,8 @@ export function ElementMenuSection({
           }}
         >
           <Trash className="w-3.5 h-3.5 text-destructive shrink-0" weight="regular" />
-          <span className="truncate font-bold">حذف</span>
+          <span className="truncate font-bold flex-1">حذف</span>
+          <FluentKbd keys="Del" className="ms-auto" />
         </button>
       </div>
     </div>

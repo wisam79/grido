@@ -38,10 +38,12 @@ import type { CanvasElement } from '@/lib/store/types';
  */
 interface QuickBarElementSectionProps {
   element: CanvasElement;
+  tooltipSide?: 'top' | 'bottom';
 }
 
 export const QuickBarElementSection = React.memo(function QuickBarElementSection({
   element,
+  tooltipSide = 'bottom',
 }: QuickBarElementSectionProps) {
   const { updateElement, bringToFront, sendToBack } = useEditorStore(
     useShallow((s) => ({
@@ -72,12 +74,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                   disabled={isLocked}
                   onClick={() => useEditorStore.getState().setEditingTextId(element.id)}
                   aria-label="تحرير النص"
-                  className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+                  className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
                 >
                   <TextT className="w-3.5 h-3.5" weight="bold" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">تحرير النص (نقر مزدوج)</TooltipContent>
+              <TooltipContent side={tooltipSide}>تحرير النص (نقر مزدوج)</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -98,7 +100,7 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                     element.textSizing === 'auto' ? 'تثبيت عرض النص' : 'ملاءمة الصندوق للنص'
                   }
                   className={cn(
-                    'h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
+                    'coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
                     element.textSizing === 'auto' && 'bg-primary/10 text-primary',
                   )}
                 >
@@ -108,7 +110,7 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                   />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">
+              <TooltipContent side={tooltipSide}>
                 {element.textSizing === 'auto'
                   ? 'حجم تلقائي — اضغط لتثبيت العرض'
                   : 'ملاءمة الصندوق للنص'}
@@ -139,12 +141,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                       requestStickerReedit(live.id);
                     }}
                     aria-label="تعديل الملصق"
-                    className="h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10"
+                    className="coarse-touch-target h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10"
                   >
                     <Sticker className="w-3.5 h-3.5" weight="duotone" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">تعديل الملصق (نقر مزدوج)</TooltipContent>
+                <TooltipContent side={tooltipSide}>تعديل الملصق (نقر مزدوج)</TooltipContent>
               </Tooltip>
             ) : (
               (() => {
@@ -165,7 +167,7 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                         }}
                         aria-label="ضبط الكادر"
                         className={cn(
-                          'h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
+                          'coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
                           hasCustomCrop && 'bg-primary/10 text-primary',
                         )}
                       >
@@ -175,7 +177,7 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                         />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side="bottom">ضبط الكادر داخل الإطار</TooltipContent>
+                    <TooltipContent side={tooltipSide}>ضبط الكادر داخل الإطار</TooltipContent>
                   </Tooltip>
                 );
               })()
@@ -195,12 +197,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
               disabled={isLocked}
               onClick={() => bringToFront(element.id)}
               aria-label="إحضار للأمام"
-              className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
             >
               <ArrowUp className="w-3.5 h-3.5" weight="bold" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">إحضار للأمام</TooltipContent>
+          <TooltipContent side={tooltipSide}>إحضار للأمام</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -211,12 +213,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
               disabled={isLocked}
               onClick={() => sendToBack(element.id)}
               aria-label="إرسال للخلف"
-              className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
             >
               <ArrowDown className="w-3.5 h-3.5" weight="bold" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">إرسال للخلف</TooltipContent>
+          <TooltipContent side={tooltipSide}>إرسال للخلف</TooltipContent>
         </Tooltip>
       </QuickBarGroup>
 
@@ -237,12 +239,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                 useEditorStore.getState().pushHistory();
               }}
               aria-label="تدوير 90 درجة"
-              className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
             >
               <ArrowClockwise className="w-3.5 h-3.5" weight="bold" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">تدوير 90 درجة</TooltipContent>
+          <TooltipContent side={tooltipSide}>تدوير 90 درجة</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -256,15 +258,16 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                 useEditorStore.getState().pushHistory();
               }}
               aria-label="قلب أفقي"
+              aria-pressed={Boolean(element.flipX)}
               className={cn(
-                'h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
+                'coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground',
                 element.flipX && 'bg-primary/10 text-primary',
               )}
             >
               <FlipHorizontal className="w-3.5 h-3.5" weight={element.flipX ? 'fill' : 'bold'} />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">قلب أفقي</TooltipContent>
+          <TooltipContent side={tooltipSide}>قلب أفقي</TooltipContent>
         </Tooltip>
       </QuickBarGroup>
 
@@ -292,12 +295,12 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                     toast.success('تمت الاستعادة');
                   }}
                   aria-label="استعادة الصورة الأصلية"
-                  className="h-7 w-7 p-0 rounded-md text-warning hover:bg-warning/10"
+                  className="coarse-touch-target h-7 w-7 p-0 rounded-md text-warning hover:bg-warning/10"
                 >
                   <ArrowCounterClockwise className="w-3.5 h-3.5" weight="regular" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">استعادة الصورة الأصلية</TooltipContent>
+              <TooltipContent side={tooltipSide}>استعادة الصورة الأصلية</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -305,14 +308,14 @@ export const QuickBarElementSection = React.memo(function QuickBarElementSection
                 <Button
                   variant="ghost"
                   size="sm"
-                  onPointerDown={holdToPreviewOriginal}
+                  {...holdToPreviewOriginal}
                   aria-label="معاينة الصورة الأصلية"
-                  className="h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10 select-none active:bg-primary-action active:text-primary-foreground"
+                  className="coarse-touch-target h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10 select-none active:bg-primary-action active:text-primary-foreground"
                 >
                   <Eye className="w-3.5 h-3.5" weight="regular" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">اضغط مطولاً للمعاينة</TooltipContent>
+              <TooltipContent side={tooltipSide}>اضغط مطولاً للمعاينة</TooltipContent>
             </Tooltip>
           </QuickBarGroup>
         </>

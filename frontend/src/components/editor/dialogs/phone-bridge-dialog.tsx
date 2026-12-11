@@ -24,6 +24,8 @@ import {
 } from '@/components/ui/icons';
 import { createLogger } from '@/lib/logger';
 import { syncPhoneBridgeStatus, usePhoneBridgeStore } from '@/lib/phone-bridge-store';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
+import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import {
@@ -50,18 +52,25 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
   const [copied, setCopied] = useState<boolean>(false);
   const [receivedCount, setReceivedCount] = useState<number>(0);
   const isMountedRef = useRef(true);
+  const openRef = useRef(open);
+  const initSessionRef = useRef(0);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      initSessionRef.current += 1;
       if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
     };
   }, []);
 
   // Invariant: Modal Loading State Cleanup
   useEffect(() => {
+    openRef.current = open;
+    if (!open) {
+      initSessionRef.current += 1;
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsLoading(false);
     setError(null);
@@ -70,12 +79,15 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
 
   // Start or fetch bridge status when modal opens
   const initBridge = useCallback(async (): Promise<boolean> => {
-    if (!isMountedRef.current) return false;
+    const session = ++initSessionRef.current;
+    if (!isMountedRef.current || !openRef.current) return false;
+    const isStale = () =>
+      !isMountedRef.current || !openRef.current || session !== initSessionRef.current;
     setIsLoading(true);
     setError(null);
     try {
       const info = await StartPhoneBridge();
-      if (!isMountedRef.current) return false;
+      if (isStale()) return false;
       if (!info?.isRunning) throw new Error('تعذر تشغيل جسر الهاتف');
       setBridgeInfo(info);
       usePhoneBridgeStore.getState().setIsRunning(info.isRunning);
@@ -85,7 +97,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
       }
 
       const status = await GetPhoneBridgeStatus();
-      if (!isMountedRef.current) return false;
+      if (isStale()) return false;
       if (!status?.isRunning) throw new Error('جسر الهاتف متوقف');
       if (status) {
         setReceivedCount(status.receivedCount);
@@ -94,12 +106,12 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
       return true;
     } catch (err) {
       phoneLog.error('[PhoneBridgeDialog] Failed to start phone bridge:', err);
-      if (!isMountedRef.current) return false;
+      if (isStale()) return false;
       const msg = toErrorMessage(err, 'تعذر تشغيل جسر الهاتف');
       setError(msg);
       return false;
     } finally {
-      if (isMountedRef.current) {
+      if (!isStale()) {
         setIsLoading(false);
       }
     }
@@ -189,6 +201,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
+        aria-describedby={undefined}
         className="w-[96vw] sm:max-w-[480px] flex flex-col p-0 overflow-hidden bg-card border border-border/80 dark:border-white/10 rounded-xl shadow-fluent-16 font-cairo fluent-specular gap-0"
         dir="rtl"
       >
@@ -236,7 +249,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
 
           {!isLoading && !error && (!bridgeInfo || !bridgeInfo.isRunning) && (
             <div className="w-full flex flex-col items-center gap-3 py-10 px-4 bg-muted/20 rounded-md border border-border/40 text-center">
-              <WifiHigh className="w-10 h-10 text-muted-foreground/60" />
+              <WifiHigh aria-hidden="true" className="w-10 h-10 text-muted-foreground" />
               <div className="text-sm font-bold text-foreground">الجسر متوقف حالياً</div>
               <p className="text-xs text-muted-foreground max-w-xs">
                 اربط كاميرا هاتفك وأسقط الصور في الكانفاس مباشرة.
@@ -256,29 +269,35 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
           {!isLoading && !error && bridgeInfo && bridgeInfo.isRunning && (
             <>
               {/* Segmented Mode Selector: Cloud vs Local */}
-              <div className="flex items-center w-full p-1 bg-muted/60 dark:bg-muted/30 rounded-md border border-border/60">
+              <div className="flex items-center w-full p-1 bg-muted/60 dark:bg-muted/30 rounded-md border border-border/60 gap-1">
                 <button
                   type="button"
+                  aria-pressed={bridgeMode === 'cloud'}
                   onClick={() => setBridgeMode('cloud')}
-                  className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={cn(
+                    'flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
+                    FOCUS_RING,
                     bridgeMode === 'cloud'
                       ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
-                  <Cloud className="w-3.5 h-3.5 text-primary" weight="bold" />
+                  <Cloud aria-hidden="true" className="w-3.5 h-3.5 text-primary" weight="bold" />
                   <span>عبر الإنترنت</span>
                 </button>
                 <button
                   type="button"
+                  aria-pressed={bridgeMode === 'local'}
                   onClick={() => setBridgeMode('local')}
-                  className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={cn(
+                    'flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
+                    FOCUS_RING,
                     bridgeMode === 'local'
                       ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
-                  <WifiHigh className="w-3.5 h-3.5 text-primary" weight="bold" />
+                  <WifiHigh aria-hidden="true" className="w-3.5 h-3.5 text-primary" weight="bold" />
                   <span>شبكة محلية (LAN)</span>
                 </button>
               </div>
@@ -296,7 +315,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
                     variant="outline"
                     size="sm"
                     onClick={() => setBridgeMode('local')}
-                    className="h-7 text-xs rounded-lg mt-1 border-warning/40 text-warning hover:bg-warning/10 cursor-pointer"
+                    className="h-7 text-xs rounded-md mt-1 border-warning/40 text-warning hover:bg-warning/10 cursor-pointer"
                   >
                     التحويل إلى الشبكة المحلية
                   </Button>
@@ -345,7 +364,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
 
               {/* Manual URL Bar with Copy */}
               {activeUrl ? (
-                <div className="w-full flex items-center gap-1.5 bg-muted/30 border border-border/60 rounded-lg p-1">
+                <div className="w-full flex items-center gap-1.5 bg-muted/30 border border-border/60 rounded-md p-1 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background">
                   <input
                     type="text"
                     readOnly
@@ -380,7 +399,7 @@ export function PhoneBridgeDialog({ open, onOpenChange }: PhoneBridgeDialogProps
         </div>
 
         {/* Modal Footer */}
-        <DialogFooter className="px-6 py-3 border-t border-border/40 bg-muted/20 flex items-center justify-between sm:justify-between gap-2">
+        <DialogFooter className="px-6 py-3 border-t border-border/40 bg-muted/20 flex flex-wrap items-center justify-between sm:justify-between gap-2">
           <div className="flex items-center gap-2">
             {bridgeInfo && bridgeInfo.isRunning && (
               <>

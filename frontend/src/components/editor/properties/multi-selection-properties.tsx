@@ -10,7 +10,17 @@ import {
 } from '@/components/ui/alignment-icons';
 import { FluentSection } from '@/components/ui/blocks';
 import { Button } from '@/components/ui/button';
-import { ArrowDown, ArrowUp, CaretDown, Group, GroupDismiss, Lock } from '@/components/ui/icons';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowsHorizontal,
+  ArrowsVertical,
+  CaretDown,
+  Group,
+  GroupDismiss,
+  Lock,
+  LockSimpleOpen,
+} from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { useEditorStore } from '@/lib/editor-store';
 import { isPrintFilterId } from '@/lib/filters/print-filter-contract';
@@ -220,7 +230,9 @@ export const MultiSelectionProperties = memo(function MultiSelectionProperties({
       | 'group'
       | 'ungroup'
       | 'front'
-      | 'back',
+      | 'back'
+      | 'distribute-h'
+      | 'distribute-v',
   ) => {
     const state = useEditorStore.getState();
     const fresh = getSelectionElements(state.elements, state.selectedIds, state.selectedId);
@@ -244,10 +256,14 @@ export const MultiSelectionProperties = memo(function MultiSelectionProperties({
       if (fresh.some((element) => element.locked)) return;
       if (action === 'group') state.groupSelectedElements();
       else state.ungroupSelectedElements();
+    } else if (action === 'distribute-h' || action === 'distribute-v') {
+      if (fresh.some((element) => element.locked) || fresh.length < 3) return;
+      state.distributeSelectedElements(action === 'distribute-h' ? 'horizontal' : 'vertical');
     } else state.alignSelectedElements(action);
   };
   const canArrange = useEditorStore((state) => canArrangeSelection(state.elements, ids));
   const allUnlocked = model.eligibleCount === model.selectedCount;
+  const canDistribute = canArrange && allUnlocked && ids.length >= 3;
   const sameGroup =
     elements[0]?.groupId && elements.every((element) => element.groupId === elements[0].groupId);
   const hasMixedFields =
@@ -262,9 +278,28 @@ export const MultiSelectionProperties = memo(function MultiSelectionProperties({
         </div>
       )}
       {model.eligibleCount === 0 && (
-        <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs text-warning">
-          <Lock className="size-3.5 shrink-0" aria-hidden="true" />
-          <p role="status">جميع العناصر مقفلة؛ ألغِ القفل من لوحة الطبقات للتعديل.</p>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs text-warning">
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+            <p role="status">جميع العناصر مقفلة.</p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={cn(
+              'h-7 shrink-0 gap-1 px-2 text-mini font-semibold border-warning/40 bg-background/80 text-foreground hover:bg-background cursor-pointer',
+              FOCUS_RING,
+            )}
+            onClick={() => {
+              const state = useEditorStore.getState();
+              state.updateElements(ids.map((id) => ({ id, patch: { locked: false } })));
+              state.pushHistory();
+            }}
+          >
+            <LockSimpleOpen className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>إلغاء قفل الكل</span>
+          </Button>
         </div>
       )}
 
@@ -346,7 +381,7 @@ export const MultiSelectionProperties = memo(function MultiSelectionProperties({
           <div
             role="group"
             aria-label="محاذاة التحديد"
-            className="flex items-center justify-between gap-0.5 rounded-lg border border-border/40 bg-muted/40 p-1"
+            className="flex items-center justify-between gap-0.5 rounded-md border border-border/40 bg-muted/40 p-1"
           >
             {MULTI_ALIGN_ACTIONS.map(({ action, label, Icon }, index) => (
               <div key={action} className="contents">
@@ -414,6 +449,36 @@ export const MultiSelectionProperties = memo(function MultiSelectionProperties({
               <ArrowDown className="size-3.5 shrink-0" aria-hidden="true" />
               إلى الخلف
             </Button>
+            {ids.length >= 3 && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    'coarse-touch-target h-8 gap-1.5 text-xs cursor-pointer',
+                    FOCUS_RING,
+                  )}
+                  disabled={!canDistribute}
+                  onClick={() => arrange('distribute-h')}
+                >
+                  <ArrowsHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                  توزيع أفقي
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    'coarse-touch-target h-8 gap-1.5 text-xs cursor-pointer',
+                    FOCUS_RING,
+                  )}
+                  disabled={!canDistribute}
+                  onClick={() => arrange('distribute-v')}
+                >
+                  <ArrowsVertical className="size-3.5 shrink-0" aria-hidden="true" />
+                  توزيع عمودي
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </FluentSection>

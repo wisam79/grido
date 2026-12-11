@@ -1,5 +1,5 @@
 import React from 'react';
-import { Layer, Group, Rect, Line, Circle } from 'react-konva';
+import { Layer, Group, Rect, Line, Circle, Text } from 'react-konva';
 
 import {
   useCanvasColors,
@@ -160,15 +160,17 @@ const CollageEmptySlotPlaceholder = React.memo(function CollageEmptySlotPlacehol
           );
         }
 
-        // في الخلايا القياسية: شارة دائرية خفيفة مع أيقونة الزائد
+        // في الخلايا القياسية: شارة دائرية خفيفة مع أيقونة الزائد + تلميح مختصر عند اتساع الخانة
         const badgeRadius = Math.max(14, Math.min(20, screenMinDim * 0.16)) / uiScale;
         const arm = badgeRadius * 0.44;
+        const showDropHint = width * uiScale >= 120 && height * uiScale >= 90;
+        const badgeCy = showDropHint ? cy - 10 / uiScale : cy;
 
         return (
           <Group listening={false}>
             <Circle
               x={cx}
-              y={cy}
+              y={badgeCy}
               radius={badgeRadius}
               fill={slotPlaceholderBadge()}
               stroke={
@@ -181,17 +183,30 @@ const CollageEmptySlotPlaceholder = React.memo(function CollageEmptySlotPlacehol
               shadowForStrokeEnabled={false}
             />
             <Line
-              points={[cx - arm, cy, cx + arm, cy]}
+              points={[cx - arm, badgeCy, cx + arm, badgeCy]}
               stroke={isHoveredOrSelected ? slotPlaceholderIconHover() : slotPlaceholderIcon()}
               strokeWidth={2 / uiScale}
               lineCap="round"
             />
             <Line
-              points={[cx, cy - arm, cx, cy + arm]}
+              points={[cx, badgeCy - arm, cx, badgeCy + arm]}
               stroke={isHoveredOrSelected ? slotPlaceholderIconHover() : slotPlaceholderIcon()}
               strokeWidth={2 / uiScale}
               lineCap="round"
             />
+            {showDropHint && (
+              <Text
+                text="انقر مرتين أو اسحب صورة"
+                x={8 / uiScale}
+                y={badgeCy + badgeRadius + 6 / uiScale}
+                width={Math.max(0, width - 16 / uiScale)}
+                align="center"
+                fontSize={11 / uiScale}
+                fontFamily="IBM Plex Sans Arabic, Readex Pro, sans-serif"
+                fill={isHoveredOrSelected ? slotPlaceholderIconHover() : slotPlaceholderIcon()}
+                listening={false}
+              />
+            )}
           </Group>
         );
       })()}

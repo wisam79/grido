@@ -188,10 +188,5 @@ function ElementPropertiesSession({ element, onUpdate: applyUpdate }: ElementPro
 }
 
 export function ElementProperties(props: ElementPropertiesProps) {
-  return (
-    <ElementPropertiesSession
-      key={`${props.element.id}:${props.element.type}:${Boolean(props.element.locked)}`}
-      {...props}
-    />
-  );
+  return <ElementPropertiesSession key={`${props.element.id}:${props.element.type}`} {...props} />;
 }

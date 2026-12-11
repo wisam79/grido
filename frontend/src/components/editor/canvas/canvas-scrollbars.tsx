@@ -219,7 +219,7 @@ export const CanvasHorizontalScrollbar = React.memo(function CanvasHorizontalScr
       aria-valuemax={100}
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className={`h-[20px] w-full bg-ruler-surface flex items-center select-none text-muted-foreground z-20 group outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${className}`}
+      className={`h-[20px] w-full bg-ruler-surface flex items-center select-none text-muted-foreground z-(--z-canvas-overlay) group outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${className}`}
       dir="ltr"
     >
       {/* مسار التمرير الكامل بكامل العرض */}
@@ -240,7 +240,7 @@ export const CanvasHorizontalScrollbar = React.memo(function CanvasHorizontalScr
             width: `${thumbLength}px`,
             transform: `translate3d(${thumbOffset}px, 0, 0)`,
           }}
-          className="h-[8px] group-hover:h-[10px] rounded-full bg-black/15 hover:bg-black/25 active:bg-black/40 dark:bg-white/12 dark:hover:bg-white/22 dark:active:bg-white/35 transition-[height,background-color] duration-150 cursor-grab active:cursor-grabbing select-none relative z-10"
+          className="h-[8px] group-hover:h-[10px] rounded-full bg-muted-foreground/25 hover:bg-muted-foreground/45 active:bg-muted-foreground/60 transition-[height,background-color] duration-150 cursor-grab active:cursor-grabbing select-none relative z-(--z-canvas-overlay)"
         />
       </div>
     </div>
@@ -336,7 +336,7 @@ export const CanvasVerticalScrollbar = React.memo(function CanvasVerticalScrollb
       aria-valuemax={100}
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className={`w-[20px] h-full bg-ruler-surface border-l border-ruler-border flex justify-center select-none text-muted-foreground z-20 shrink-0 group outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary /* ltr-island */ ${className}`}
+      className={`w-[20px] h-full bg-ruler-surface border-l border-ruler-border flex justify-center select-none text-muted-foreground z-(--z-canvas-overlay) shrink-0 group outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary /* ltr-island */ ${className}`}
       dir="ltr"
     >
       {/* مسار التمرير الكامل بكامل الارتفاع */}
@@ -357,7 +357,7 @@ export const CanvasVerticalScrollbar = React.memo(function CanvasVerticalScrollb
             height: `${thumbLength}px`,
             transform: `translate3d(0, ${thumbOffset}px, 0)`,
           }}
-          className="w-[8px] group-hover:w-[10px] rounded-full bg-black/15 hover:bg-black/25 active:bg-black/40 dark:bg-white/12 dark:hover:bg-white/22 dark:active:bg-white/35 transition-[width,background-color] duration-150 cursor-grab active:cursor-grabbing select-none relative z-10"
+          className="w-[8px] group-hover:w-[10px] rounded-full bg-muted-foreground/25 hover:bg-muted-foreground/45 active:bg-muted-foreground/60 transition-[width,background-color] duration-150 cursor-grab active:cursor-grabbing select-none relative z-(--z-canvas-overlay)"
         />
       </div>
     </div>
@@ -384,7 +384,6 @@ export const CanvasCornerResetButton = React.memo(function CanvasCornerResetButt
           <button
             type="button"
             onClick={onResetPan}
-            title="إعادة توسيط الكانفاس (Home)"
             aria-label="إعادة توسيط الكانفاس"
             className="w-full h-full flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-accent/70 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
           >
@@ -392,7 +391,7 @@ export const CanvasCornerResetButton = React.memo(function CanvasCornerResetButt
           </button>
         </TooltipTrigger>
         <TooltipContent side="top" align="end" className="text-micro font-cairo">
-          إعادة توسيط الورقة (Home)
+          إعادة توسيط الورقة
         </TooltipContent>
       </Tooltip>
     </div>
@@ -416,7 +415,7 @@ export const CanvasScrollbarsBottomBar = React.memo(function CanvasScrollbarsBot
   // ltr-island: الشريط السفلي يجمع شريط التمرير الأفقي وزوايا التقاطع بمحاذاة LTR لمطابقة Konva
   return (
     <div
-      className={`flex h-[20px] w-full bg-ruler-surface border-t border-ruler-border z-20 shrink-0 select-none shadow-2xs ${className}`}
+      className={`flex h-[20px] w-full bg-ruler-surface border-t border-ruler-border z-(--z-canvas-overlay) shrink-0 select-none shadow-2xs ${className}`}
       dir="ltr"
     >
       {/* 🧭 الزاوية السفلية اليسرى أسفل المسطرة الرأسية فقط عند إظهار المساطر — ltr-island */}

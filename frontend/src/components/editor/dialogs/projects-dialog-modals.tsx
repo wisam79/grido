@@ -145,7 +145,7 @@ export function ProjectsDialogModals({
               onValueChange={(val: string) => onChangeImportMode(val as 'merge' | 'overwrite')}
               className="space-y-2"
             >
-              <div className="flex items-center space-x-reverse space-x-2 border border-border/60 rounded-md p-3 hover:bg-accent/40 cursor-pointer fluent-specular transition-colors">
+              <div className="flex items-center gap-2 border border-border/60 rounded-md p-3 hover:bg-accent/40 cursor-pointer fluent-specular transition-colors">
                 <RadioGroupItem value="merge" id="r-merge" />
                 <Label htmlFor="r-merge" className="cursor-pointer flex-1 space-y-0.5">
                   <div className="font-semibold text-xs text-foreground">دمج المشاريع</div>
@@ -154,7 +154,7 @@ export function ProjectsDialogModals({
                   </div>
                 </Label>
               </div>
-              <div className="flex items-center space-x-reverse space-x-2 border rounded-md p-3 hover:bg-accent/40 cursor-pointer border-destructive/20 hover:border-destructive/30 transition-colors">
+              <div className="flex items-center gap-2 border rounded-md p-3 hover:bg-accent/40 cursor-pointer border-destructive/20 hover:border-destructive/30 transition-colors">
                 <RadioGroupItem value="overwrite" id="r-overwrite" />
                 <Label htmlFor="r-overwrite" className="cursor-pointer flex-1 space-y-0.5">
                   <div className="font-semibold text-xs text-destructive">استبدال بالكامل</div>
@@ -166,7 +166,7 @@ export function ProjectsDialogModals({
             </RadioGroup>
             <DialogFooter className="flex justify-end gap-2 pt-2">
               <Button
-                variant="ghost"
+                variant="outline"
                 onClick={onCloseImport}
                 className="h-8 px-4 text-xs font-semibold rounded-md"
               >

@@ -46,7 +46,7 @@ export const QuitSaveFailedDialog: React.FC<QuitSaveFailedDialogProps> = ({
       >
         <AlertDialogHeader className="space-y-3 text-center sm:text-start">
           <div className="mx-auto sm:mx-0 w-11 h-11 rounded-full bg-destructive/12 text-destructive flex items-center justify-center shrink-0">
-            <WarningOctagon className="w-6 h-6" />
+            <WarningOctagon aria-hidden="true" className="w-6 h-6" />
           </div>
           <AlertDialogTitle>تعذّر حفظ التعديلات الأخيرة قبل الإغلاق</AlertDialogTitle>
           <AlertDialogDescription className="text-xs leading-relaxed">

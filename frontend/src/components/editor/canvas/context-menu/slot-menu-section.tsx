@@ -1,3 +1,4 @@
+import { FluentKbd } from '@/components/ui/blocks/fluent-kbd';
 import { Spinner } from '@/components/ui/huge-icon';
 import {
   Broom,
@@ -79,7 +80,9 @@ export function SlotMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">استبدال الصورة</span>
+          <span className="truncate flex-1">
+            {slot?.imageSrc ? 'استبدال الصورة' : 'إدراج صورة'}
+          </span>
         </button>
 
         {slot?.imageSrc && (
@@ -145,20 +148,6 @@ export function SlotMenuSection({
               )}
               <span className="truncate">{isEnhancing ? 'جاري الترميم ...' : 'ترميم الوجه'}</span>
             </button>
-
-            <button
-              role="menuitem"
-              tabIndex={-1}
-              className={menuItemDangerClassName}
-              onClick={() =>
-                handleActionWithHistory(() =>
-                  updateSlot(targetId, { imageSrc: undefined, originalImageSrc: undefined }),
-                )
-              }
-            >
-              <Broom className="w-3.5 h-3.5 text-destructive shrink-0" weight="regular" />
-              <span className="truncate">إزالة الصورة</span>
-            </button>
           </>
         )}
       </div>
@@ -166,7 +155,7 @@ export function SlotMenuSection({
       {/* قسم التحويل والمحاذاة */}
       {slot?.imageSrc && (
         <>
-          <div className={menuSeparatorClassName} />
+          <div className={menuSeparatorClassName} role="separator" />
           <div className={menuSectionLabelClassName}>التحويل والمحاذاة</div>
           <div className="space-y-0.5">
             <button
@@ -222,7 +211,7 @@ export function SlotMenuSection({
       {/* قسم التعبئة والتكرار الخطي */}
       {slot?.imageSrc && (
         <>
-          <div className={menuSeparatorClassName} />
+          <div className={menuSeparatorClassName} role="separator" />
 
           <div className={menuSectionLabelClassName}>التعبئة والتكرار</div>
           <div className="space-y-0.5">
@@ -253,7 +242,7 @@ export function SlotMenuSection({
                 )
               }
             >
-              <Sparkle
+              <GridFour
                 className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
                 weight="duotone"
               />
@@ -294,6 +283,22 @@ export function SlotMenuSection({
               <span className="truncate">تعبئة العمود</span>
             </button>
           </div>
+
+          <div className={menuSeparatorClassName} role="separator" />
+          <button
+            role="menuitem"
+            tabIndex={-1}
+            className={menuItemDangerClassName}
+            onClick={() =>
+              handleActionWithHistory(() =>
+                updateSlot(targetId, { imageSrc: undefined, originalImageSrc: undefined }),
+              )
+            }
+          >
+            <Broom className="w-3.5 h-3.5 text-destructive shrink-0" weight="regular" />
+            <span className="truncate font-bold flex-1">إزالة الصورة</span>
+            <FluentKbd keys="Del" className="ms-auto" />
+          </button>
         </>
       )}
     </div>

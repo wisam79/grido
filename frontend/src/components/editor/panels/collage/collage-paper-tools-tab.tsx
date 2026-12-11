@@ -80,6 +80,7 @@ export function CollagePaperToolsTab() {
         <FluentSliderField
           label="هامش النزيف"
           value={bleedMarginMM}
+          defaultValue={0}
           min={0}
           max={10}
           step={0.5}

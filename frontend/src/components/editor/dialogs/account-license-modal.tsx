@@ -111,9 +111,7 @@ export function AccountLicenseModal() {
               </DialogTitle>
               <DialogDescription
                 className={
-                  user && user.token
-                    ? 'sr-only'
-                    : 'text-xs text-muted-foreground/80 mt-0.5 truncate'
+                  user && user.token ? 'sr-only' : 'text-xs text-muted-foreground mt-0.5 truncate'
                 }
               >
                 تجربة مجانية 7 أيام عند التسجيل

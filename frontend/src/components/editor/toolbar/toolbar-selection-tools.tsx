@@ -127,7 +127,7 @@ export const ToolbarSelectionTools = React.memo(function ToolbarSelectionTools()
   return (
     <div
       data-testid="toolbar-selection-group"
-      className="flex items-center gap-0.5 animate-in fade-in-0 duration-100"
+      className="flex items-center gap-0.5 motion-safe:animate-in motion-safe:fade-in-0 duration-100"
     >
       <Separator orientation="vertical" className="h-4 mx-1.5 bg-border/80" />
 
@@ -179,17 +179,19 @@ export const ToolbarSelectionTools = React.memo(function ToolbarSelectionTools()
 
         {!isSlotSelection && (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="coarse-touch-target h-8 px-2 text-foreground/80 hover:text-foreground hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground rounded-md transition-colors cursor-pointer gap-1"
-                aria-label="محاذاة"
-              >
-                <AlignCenterHorizontalIcon className="w-4 h-4" />
-                <CaretDown className="w-3 h-3 opacity-60" />
-              </Button>
-            </DropdownMenuTrigger>
+            <TooltipBtn content="محاذاة العناصر">
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="coarse-touch-target h-8 px-2 text-foreground/80 hover:text-foreground hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground rounded-md transition-colors cursor-pointer gap-1"
+                  aria-label="محاذاة"
+                >
+                  <AlignCenterHorizontalIcon className="w-4 h-4" />
+                  <CaretDown className="w-3 h-3 opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipBtn>
             <DropdownMenuContent
               align="start"
               className="w-44 font-cairo [direction:rtl] rounded-lg bg-popover text-popover-foreground border border-border shadow-fluent-16 fluent-specular p-1 space-y-0.5"

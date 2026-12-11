@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { resolveRingInnerRadius, ringInnerRadiusMax } from '@/lib/canvas/ring-geometry';
 import { useEditorStore } from '@/lib/editor-store';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
 import { cn } from '@/lib/utils';
 
 import { ColorField, ColorPanel } from '../color-panel';
@@ -77,8 +78,10 @@ function PresetButtonGroup({
           <button
             key={option.label}
             type="button"
+            aria-pressed={active}
             className={cn(
               'h-7 px-1 text-mini font-semibold rounded-md transition-colors cursor-pointer flex items-center justify-center select-none',
+              FOCUS_RING,
               active
                 ? 'bg-card text-foreground font-bold border border-border/80 dark:border-white/15 shadow-xs'
                 : 'text-muted-foreground hover:text-foreground hover:bg-card/40 border-transparent font-medium',
@@ -118,7 +121,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
 
   return (
     <ColorPanel wheelPosition="top">
-      <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
+      <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150 font-cairo">
         {/* بطاقة: الحدود والاستدارة الهندسية */}
         <FluentSection title={sectionTitle} collapsible defaultOpen={true}>
           {/* بطاقة لون التعبئة / الخط: العنوان والوصف في صف، والمنتقي بعرض كامل تحته
@@ -186,6 +189,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
                     : 4
                   : (element.strokeWidth ?? 0)
               }
+              defaultValue={isLinearShape ? 4 : 0}
               min={isLinearShape ? 1 : 0}
               max={50}
               step={0.5}
@@ -217,7 +221,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
 
           {/* اختيار لون الحد عند تفعيل سماكة أكبر من الصفر للأشكال المغلقة */}
           {!isLine && (element.strokeWidth ?? 0) > 0 && (
-            <div className="animate-in fade-in duration-150">
+            <div className="motion-safe:animate-in motion-safe:fade-in duration-150">
               <FluentSettingRow
                 layout="vertical"
                 label="لون الحد"
@@ -298,6 +302,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
                   <FluentSliderField
                     label="الزوايا"
                     value={uniformRadius}
+                    defaultValue={0}
                     min={0}
                     max={50}
                     step={1}
@@ -339,12 +344,13 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
                   />
 
                   {element.radiusCorners && (
-                    <div className="grid grid-cols-2 gap-2 animate-in fade-in duration-150">
+                    <div className="grid grid-cols-2 gap-2 motion-safe:animate-in motion-safe:fade-in duration-150">
                       {CORNER_LABELS.map((label, idx) => (
                         <FluentSliderField
                           key={label}
                           label={label}
                           value={element.radiusCorners?.[idx] ?? 0}
+                          defaultValue={0}
                           min={0}
                           max={80}
                           step={1}
@@ -369,6 +375,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="عدد أضلاع المضلع"
                 value={element.sides ?? 6}
+                defaultValue={6}
                 min={3}
                 max={12}
                 step={1}
@@ -385,6 +392,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="عدد الرؤوس"
                 value={element.starPoints ?? 5}
+                defaultValue={5}
                 min={3}
                 max={20}
                 step={1}
@@ -395,6 +403,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="عمق الرؤوس"
                 value={Math.round((element.starInnerRatio ?? 0.5) * 100)}
+                defaultValue={50}
                 min={10}
                 max={90}
                 step={5}
@@ -411,6 +420,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="زاوية القوس"
                 value={element.arcAngle ?? (element.shape === 'wedge' ? 90 : 270)}
+                defaultValue={element.shape === 'wedge' ? 90 : 270}
                 min={10}
                 max={360}
                 step={5}
@@ -453,6 +463,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="طول رأس السهم"
                 value={element.pointerLength ?? 14}
+                defaultValue={14}
                 min={6}
                 max={40}
                 step={1}
@@ -463,6 +474,7 @@ export function ShapeStyleProperties({ element, onUpdate, onNavigateTab }: Shape
               <FluentSliderField
                 label="عرض رأس السهم"
                 value={element.pointerWidth ?? 14}
+                defaultValue={14}
                 min={6}
                 max={40}
                 step={1}
@@ -506,7 +518,7 @@ export function ShapeColorProperties({ element, onUpdate }: ShapePropertiesProps
 
   return (
     <ColorPanel wheelPosition="top">
-      <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
+      <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150 font-cairo">
         {/* بطاقة 1: التعبئة والتدرج */}
         <FluentSection title="تعبئة الشكل" collapsible defaultOpen={true}>
           <GradientPicker
@@ -568,24 +580,18 @@ export function ShapeColorProperties({ element, onUpdate }: ShapePropertiesProps
         {/* بطاقة 2: لون الحد أو الخط */}
         {!isLine && (
           <FluentSection title="لون الحد">
-            <FluentSettingRow
-              layout="vertical"
-              label="لون الحد"
-              control={
-                <ColorField
-                  color={currentStroke}
-                  onChange={(val) => {
-                    onUpdate(element.id, {
-                      stroke: val,
-                      strokeWidth:
-                        element.strokeWidth && element.strokeWidth > 0 ? element.strokeWidth : 2,
-                    });
-                  }}
-                  onCommit={() => useEditorStore.getState().pushHistory()}
-                  ariaLabel="لون الحد"
-                  className="w-full"
-                />
-              }
+            <ColorField
+              color={currentStroke}
+              onChange={(val) => {
+                onUpdate(element.id, {
+                  stroke: val,
+                  strokeWidth:
+                    element.strokeWidth && element.strokeWidth > 0 ? element.strokeWidth : 2,
+                });
+              }}
+              onCommit={() => useEditorStore.getState().pushHistory()}
+              ariaLabel="لون الحد"
+              className="w-full"
             />
           </FluentSection>
         )}

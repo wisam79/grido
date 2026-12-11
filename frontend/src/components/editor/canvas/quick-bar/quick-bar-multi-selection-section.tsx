@@ -19,10 +19,12 @@ import { useEditorStore } from '@/lib/editor-store';
  */
 interface QuickBarMultiSelectionSectionProps {
   selectedIds: string[];
+  tooltipSide?: 'top' | 'bottom';
 }
 
 export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSelectionSection({
   selectedIds,
+  tooltipSide = 'bottom',
 }: QuickBarMultiSelectionSectionProps) {
   const { mode, elements, distributeSelectedElements } = useEditorStore(
     useShallow((s) => ({
@@ -32,6 +34,8 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
     })),
   );
   const canMaskWithShape = mode === 'single' && Boolean(getImageShapePair(elements, selectedIds));
+  const canDistribute = mode === 'single' && selectedIds.length >= 3;
+  const hasActions = canMaskWithShape || canDistribute;
   const { isMasking, triggerMaskImageWithShape } = useImageShapeMaskAction();
 
   return (
@@ -41,15 +45,16 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
         <TooltipTrigger asChild>
           <span
             aria-label={`${selectedIds.length} عناصر محددة`}
-            className="flex h-7 w-7 items-center justify-center text-primary cursor-default"
+            className="flex h-7 px-1.5 items-center gap-1 text-mini font-mono font-bold tabular-nums text-primary cursor-default"
           >
-            <Stack className="w-3.5 h-3.5" weight="regular" />
+            <Stack className="w-3.5 h-3.5 shrink-0" weight="regular" />
+            <span>{selectedIds.length}</span>
           </span>
         </TooltipTrigger>
-        <TooltipContent side="bottom">{selectedIds.length} عناصر محددة</TooltipContent>
+        <TooltipContent side={tooltipSide}>{selectedIds.length} عناصر محددة</TooltipContent>
       </Tooltip>
 
-      <Separator orientation="vertical" className="h-3 bg-border/40" />
+      {hasActions && <Separator orientation="vertical" className="h-3 bg-border/40" />}
 
       {canMaskWithShape && (
         <Tooltip>
@@ -60,7 +65,7 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
               disabled={isMasking}
               onClick={() => void triggerMaskImageWithShape()}
               aria-label="قنّع بالشكل"
-              className="h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10"
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md text-primary hover:bg-primary/10"
             >
               {isMasking ? (
                 <Spinner className="w-3.5 h-3.5 text-primary" size={14} />
@@ -69,12 +74,12 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
               )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">قنّع الصورة بهذا الشكل</TooltipContent>
+          <TooltipContent side={tooltipSide}>قنّع الصورة بهذا الشكل</TooltipContent>
         </Tooltip>
       )}
 
       {/* التوزيع المتساوي للعناصر الحرة فقط؛ هندسة خانات الكولاج مترابطة */}
-      {mode === 'single' && selectedIds.length >= 3 && (
+      {canDistribute && (
         <>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -83,12 +88,12 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
                 size="sm"
                 onClick={() => distributeSelectedElements('horizontal')}
                 aria-label="توزيع أفقي"
-                className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+                className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
               >
                 <ArrowsHorizontal className="w-3.5 h-3.5" weight="bold" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">توزيع أفقي</TooltipContent>
+            <TooltipContent side={tooltipSide}>توزيع أفقي</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -98,12 +103,12 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
                 size="sm"
                 onClick={() => distributeSelectedElements('vertical')}
                 aria-label="توزيع عمودي"
-                className="h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
+                className="coarse-touch-target h-7 w-7 p-0 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground"
               >
                 <ArrowsVertical className="w-3.5 h-3.5" weight="bold" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">توزيع عمودي</TooltipContent>
+            <TooltipContent side={tooltipSide}>توزيع عمودي</TooltipContent>
           </Tooltip>
         </>
       )}

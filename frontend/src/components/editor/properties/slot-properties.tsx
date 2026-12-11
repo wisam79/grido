@@ -20,6 +20,7 @@ import {
   Eye,
   FlipHorizontal,
   FlipVertical,
+  ImageSquare,
   MagicWand,
   PaintBrush,
   Sparkle,
@@ -37,6 +38,7 @@ import { SLOT_MAX_ZOOM, SLOT_MIN_ZOOM } from '@/lib/export/export-primitives';
 import { isAutoFillGridEnabled, setAutoFillGridEnabled } from '@/lib/local-prefs';
 import { IMAGE_FILTERS, filterShortName } from '@/lib/templates';
 import { cn } from '@/lib/utils';
+import { WORKSPACE_EVENTS } from '@/lib/workspace-events';
 
 import { ColorField, ColorPanel } from './color-panel';
 import { hasImageColorChanges } from './element/shared/image-adjust-presets';
@@ -262,7 +264,7 @@ export const SlotProperties = React.memo(function SlotProperties({
                     >
                       {!isEnhancing && (
                         <span
-                          className="absolute top-1 start-1.5 text-3xs font-mono text-muted-foreground/75 leading-none select-none"
+                          className="text-mini font-mono text-muted-foreground leading-none select-none"
                           dir="ltr"
                         >
                           {remainingQuota}/{dailyLimit}
@@ -497,21 +499,34 @@ export const SlotProperties = React.memo(function SlotProperties({
             </FluentSection>
           ) : (
             <FluentSection title="الصورة" collapsible defaultOpen className="border-border/40 py-2">
-              {lastEditedImage ? (
+              <div className="space-y-2">
                 <Button
-                  variant="secondary"
+                  type="button"
+                  variant="outline"
                   className="h-8 w-full gap-1.5 text-xs font-semibold shadow-none cursor-pointer"
-                  onClick={handleUseLastImage}
-                  aria-label="آخر صورة"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openFileDialog))
+                  }
                 >
-                  <Copy className="size-3.5 text-muted-foreground shrink-0" />
-                  <span>استخدام آخر صورة</span>
+                  <ImageSquare className="size-3.5 text-muted-foreground shrink-0" />
+                  <span>إدراج صورة</span>
                 </Button>
-              ) : (
-                <div className="py-4 text-center text-xs text-muted-foreground select-none">
-                  انقر نقراً مزدوجاً على الخلية لإدراج صورة
-                </div>
-              )}
+                {lastEditedImage ? (
+                  <Button
+                    variant="secondary"
+                    className="h-8 w-full gap-1.5 text-xs font-semibold shadow-none cursor-pointer"
+                    onClick={handleUseLastImage}
+                    aria-label="آخر صورة"
+                  >
+                    <Copy className="size-3.5 text-muted-foreground shrink-0" />
+                    <span>استخدام آخر صورة</span>
+                  </Button>
+                ) : (
+                  <p className="py-1 text-center text-xs text-muted-foreground select-none">
+                    أو انقر نقراً مزدوجاً على الخلية
+                  </p>
+                )}
+              </div>
             </FluentSection>
           )}
 
@@ -550,6 +565,7 @@ export const SlotProperties = React.memo(function SlotProperties({
 
               <FluentSettingRow
                 label="تعبئة تلقائية"
+                tooltip="عند التفعيل، يطبّق لون الخلفية واستخدام آخر صورة على جميع خانات الورقة"
                 className="py-0.5 pt-1 border-t border-border/30"
               >
                 <Switch
@@ -600,7 +616,10 @@ export const SlotProperties = React.memo(function SlotProperties({
                 ) : undefined
               }
             >
-              <FluentSettingRow label="الخلفية" className="py-0">
+              <FluentSettingRow
+                label={autoFill ? 'الخلفية (كل الخانات)' : 'الخلفية'}
+                className="py-0"
+              >
                 <ColorPanel wheelPosition="bottom">
                   <ColorField
                     color={slot.bgColor ?? 'transparent'}

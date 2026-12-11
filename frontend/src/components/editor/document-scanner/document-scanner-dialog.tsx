@@ -353,7 +353,7 @@ export function DocumentScannerDialog({
               </DialogDescription>
             </div>
           </div>
-          <DialogCloseButton />
+          <DialogCloseButton disabled={processor.isExporting} />
         </DialogHeader>
 
         {/* Main Work Area */}
@@ -538,7 +538,7 @@ export function DocumentScannerDialog({
         </div>
 
         {/* Footer Bar */}
-        <DialogFooter className="gap-2 border-t border-border/40 pt-3 flex items-center justify-between sm:justify-between w-full shrink-0">
+        <DialogFooter className="gap-2 border-t border-border/40 pt-3 flex flex-wrap items-center justify-between sm:justify-between w-full shrink-0">
           <div>
             <Button
               variant="outline"

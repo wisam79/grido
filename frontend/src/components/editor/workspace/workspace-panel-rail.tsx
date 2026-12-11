@@ -47,6 +47,7 @@ import type {
 interface WorkspacePanelRailProps {
   activeStudioTab?: FreeformTab;
   activeCollageTab?: CollageTab;
+  isDrawerOpen?: boolean;
   isZenMode?: boolean;
   onSelectStudioTab?: (tab: FreeformTab) => void;
   onSelectCollageTab?: (tab: CollageTab) => void;
@@ -369,6 +370,7 @@ const PaletteGlobalCommandItem = React.memo(function PaletteGlobalCommandItem({
 export const WorkspacePanelRail = React.memo(function WorkspacePanelRail({
   activeStudioTab = 'layers',
   activeCollageTab = 'custom',
+  isDrawerOpen = true,
   isZenMode: _isZenMode,
   onSelectStudioTab,
   onSelectCollageTab,
@@ -407,7 +409,7 @@ export const WorkspacePanelRail = React.memo(function WorkspacePanelRail({
         return;
       }
       if (isCollage) {
-        // النقر على الوجهة النشطة يبقي التبويب الحالي (فيتولّى الخطاف طيّ اللوح)
+        // النقر على الوجهة يبقي التبويب الحالي (أو يفتح الدرج إن كان مطوياً)
         const target =
           getCollageSectionForTab(activeCollageTab).id === section.id
             ? activeCollageTab
@@ -442,7 +444,7 @@ export const WorkspacePanelRail = React.memo(function WorkspacePanelRail({
         // border-e منطقي = يميناً داخل LTR فيحافظ على الفاصل الحالي ويتبع أي
         // تغيير مستقبلي للاتجاه. side="right" للـ Tooltip/Popover فيزيائي عمداً
         // لنفس السبب (يفتح نحو الكانفس).
-        'w-11 shrink-0 h-full flex flex-col items-center justify-between py-1.5 border-e border-border/80 bg-sidebar z-20 select-none font-cairo overflow-hidden relative',
+        'w-11 shrink-0 h-full flex flex-col items-center justify-between py-1.5 border-e border-border/80 bg-sidebar z-(--z-panel) select-none font-cairo overflow-hidden relative',
         className,
       )}
     >
@@ -463,7 +465,7 @@ export const WorkspacePanelRail = React.memo(function WorkspacePanelRail({
             key={section.id}
             section={section}
             index={index}
-            isActive={activeSectionId === section.id}
+            isActive={isDrawerOpen && activeSectionId === section.id}
             badgeCount={section.badge === 'elements' ? elementsCount : undefined}
             pillLayoutId={pillLayoutId}
             onSelectSection={selectSection}

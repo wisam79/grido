@@ -132,6 +132,7 @@ export const TextEditingOverlay = React.memo(function TextEditingOverlay({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const focusedIdRef = useRef<string | null>(null);
   const committedRef = useRef(false);
+  const cancelledRef = useRef(false);
   const curveHintId = useId();
   // P0: انتظار تحميل الخط قبل إظهار المحرر — يمنع قفزة الخط البديل
   const [fontReady, setFontReady] = useState(false);
@@ -144,6 +145,7 @@ export const TextEditingOverlay = React.memo(function TextEditingOverlay({
   useEffect(() => {
     setDraft(null);
     committedRef.current = false;
+    cancelledRef.current = false;
   }, [editingTextId]);
 
   const found = elements.find((e) => e.id === editingTextId);
@@ -344,7 +346,7 @@ export const TextEditingOverlay = React.memo(function TextEditingOverlay({
 
   const handleCommit = (newText: string) => {
     // Enter/Escape may be followed by blur while the same render is mounted.
-    if (committedRef.current) return;
+    if (committedRef.current || cancelledRef.current) return;
     committedRef.current = true;
     // P0: تعقيم + قصّ عند الحد الأقصى عبر الوحدة المركزية
     const capped = sanitizeText(fromEditorDisplayText(newText, textEl.arabicNumerals));
@@ -451,7 +453,7 @@ export const TextEditingOverlay = React.memo(function TextEditingOverlay({
             ? `${borderWidthPx}px solid ${bgBorderColor}`
             : undefined,
         boxShadow:
-          '0 0 0 1.5px var(--primary), 0 0 0 4px color-mix(in srgb, var(--primary) 22%, transparent), 0 6px 24px rgba(0, 0, 0, 0.2)',
+          '0 0 0 1.5px var(--primary), 0 0 0 4px color-mix(in srgb, var(--primary) 22%, transparent), var(--fluent-shadow-8)',
         // P0: إخفاء المحرر حتى جاهزية الخط — يمنع وميض الخط البديل
         visibility: fontReady ? 'visible' : 'hidden',
       }}
@@ -493,7 +495,10 @@ export const TextEditingOverlay = React.memo(function TextEditingOverlay({
           }
           if (e.key === 'Escape') {
             e.preventDefault();
-            handleCommit(e.currentTarget.value);
+            e.stopPropagation();
+            cancelledRef.current = true;
+            setDraft(null);
+            setEditingTextId(null);
           }
         }}
       />

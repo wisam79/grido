@@ -60,7 +60,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
   // ltr-island: خطوط النزيف والأمان والقص تتبع نظام الإحداثيات الديكارتي للكانفس Konva (الأصل في الزاوية العلوية اليسرى)
   return (
     <div
-      className="absolute inset-0 pointer-events-none z-20 select-none"
+      className="absolute inset-0 pointer-events-none z-(--z-canvas-guides) select-none"
       style={{ overflow: 'visible' }}
       dir="ltr"
     >
@@ -82,7 +82,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
                 rx={rxCut + bleedPx}
                 ry={ryCut + bleedPx}
                 fill="none"
-                stroke="#f43f5e"
+                stroke="var(--destructive)"
                 strokeWidth="1.5"
                 strokeDasharray="4 3"
               />
@@ -94,7 +94,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
               rx={rxCut}
               ry={ryCut}
               fill="none"
-              stroke="#0ea5e9"
+              stroke="var(--info)"
               strokeWidth="1.5"
               strokeDasharray="4 2"
             />
@@ -105,7 +105,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
               rx={Math.max(2, rxCut - safePx)}
               ry={Math.max(2, ryCut - safePx)}
               fill="none"
-              stroke="#22c55e"
+              stroke="var(--success)"
               strokeWidth="1.2"
               strokeDasharray="3 3"
             />
@@ -121,7 +121,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
                 height={displayH + bleedPx * 2}
                 rx={cutShapeType === 'rounded-rect' ? cornerRadiusPx + bleedPx : 0}
                 fill="none"
-                stroke="#f43f5e"
+                stroke="var(--destructive)"
                 strokeWidth="1.5"
                 strokeDasharray="4 3"
               />
@@ -134,7 +134,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
               height={displayH}
               rx={cutShapeType === 'rounded-rect' ? cornerRadiusPx : 0}
               fill="none"
-              stroke="#0ea5e9"
+              stroke="var(--info)"
               strokeWidth="1.5"
               strokeDasharray="4 2"
             />
@@ -146,7 +146,7 @@ export const CanvasBleedGuides = React.memo(function CanvasBleedGuides({
               height={Math.max(4, displayH - safePx * 2)}
               rx={cutShapeType === 'rounded-rect' ? Math.max(0, cornerRadiusPx - safePx) : 0}
               fill="none"
-              stroke="#22c55e"
+              stroke="var(--success)"
               strokeWidth="1.2"
               strokeDasharray="3 3"
             />

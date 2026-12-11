@@ -20,7 +20,7 @@ import {
 
 import { HorizontalRuler, VerticalRuler } from './ruler';
 
-import type { RulerUnit } from './ruler';
+import type { RulerUnit, SelectionBoundsProjection } from './ruler';
 
 export interface ViewportFixedRulersProps {
   showRuler: boolean;
@@ -38,6 +38,8 @@ export interface ViewportFixedRulersProps {
   rulerUnit: RulerUnit;
   marginPxX?: number;
   marginPxY?: number;
+  hSelectionBounds?: SelectionBoundsProjection | null;
+  vSelectionBounds?: SelectionBoundsProjection | null;
   onChangeRulerUnit: (unit: RulerUnit) => void;
   onStartDragHGuide?: (e: React.PointerEvent<SVGSVGElement>) => void;
   onStartDragVGuide?: (e: React.PointerEvent<SVGSVGElement>) => void;
@@ -66,6 +68,7 @@ export const ViewportFixedRulersHeader = React.memo(function ViewportFixedRulers
   canvasPxW,
   rulerUnit,
   marginPxX = 0,
+  hSelectionBounds,
   onChangeRulerUnit,
   onStartDragHGuide,
   onClearGuides,
@@ -83,6 +86,7 @@ export const ViewportFixedRulersHeader = React.memo(function ViewportFixedRulers
   | 'canvasPxH'
   | 'onStartDragVGuide'
   | 'marginPxY'
+  | 'vSelectionBounds'
 >) {
   if (!showRuler || printMode) return null;
 
@@ -98,7 +102,7 @@ export const ViewportFixedRulersHeader = React.memo(function ViewportFixedRulers
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              title="وحدة القياس وإدارة الخطوط الإرشادية (Ctrl+R)"
+              title="وحدة القياس وإدارة الخطوط الإرشادية"
               aria-label="خيارات وحدة قياس المسطرة"
               className="w-[20px] h-[20px] shrink-0 bg-ruler-corner hover:bg-ruler-corner-hover border-r border-ruler-border flex items-center justify-center select-none z-(--z-ruler) cursor-pointer transition-colors group focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none relative /* ltr-island */"
             >
@@ -216,7 +220,9 @@ export const ViewportFixedRulersHeader = React.memo(function ViewportFixedRulers
           pxWidth={canvasPxW}
           unit={rulerUnit}
           marginPx={marginPxX}
-          onPointerDown={onStartDragHGuide}
+          selectionBounds={hSelectionBounds}
+          onPointerDown={lockUserGuides ? undefined : onStartDragHGuide}
+          guidesLocked={lockUserGuides}
         />
       </div>
 
@@ -239,7 +245,9 @@ export const ViewportFixedRulersSidebar = React.memo(function ViewportFixedRuler
   canvasPxH,
   rulerUnit,
   marginPxY = 0,
+  vSelectionBounds,
   onStartDragVGuide,
+  lockUserGuides,
 }: Omit<
   ViewportFixedRulersProps,
   | 'viewportWidth'
@@ -252,9 +260,9 @@ export const ViewportFixedRulersSidebar = React.memo(function ViewportFixedRuler
   | 'hasGuides'
   | 'showUserGuides'
   | 'onToggleShowGuides'
-  | 'lockUserGuides'
   | 'onToggleLockGuides'
   | 'marginPxX'
+  | 'hSelectionBounds'
 >) {
   if (!showRuler || printMode) return null;
 
@@ -272,7 +280,9 @@ export const ViewportFixedRulersSidebar = React.memo(function ViewportFixedRuler
         pxHeight={canvasPxH}
         unit={rulerUnit}
         marginPx={marginPxY}
-        onPointerDown={onStartDragVGuide}
+        selectionBounds={vSelectionBounds}
+        onPointerDown={lockUserGuides ? undefined : onStartDragVGuide}
+        guidesLocked={lockUserGuides}
       />
     </div>
   );

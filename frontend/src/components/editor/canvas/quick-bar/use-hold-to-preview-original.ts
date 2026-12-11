@@ -5,9 +5,9 @@ import { useEditorStore } from '@/lib/editor-store';
 import { getDocumentSession } from '@/lib/io/document-session';
 
 import type { OriginalImagePreviewHold } from '@/lib/canvas/canvas-interaction-store';
-import type { PointerEvent } from 'react';
+import type { KeyboardEvent, PointerEvent } from 'react';
 
-const RELEASE_EVENTS = ['mouseup', 'pointerup', 'pointercancel', 'blur'] as const;
+const RELEASE_EVENTS = ['mouseup', 'pointerup', 'pointercancel', 'keyup', 'blur'] as const;
 
 export function useHoldToPreviewOriginal(
   kind: OriginalImagePreviewHold['kind'],
@@ -20,8 +20,8 @@ export function useHoldToPreviewOriginal(
 
   useLayoutEffect(() => () => endHoldRef.current?.(), [kind, id, editedSrc, originalSrc]);
 
-  return (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0 || !editedSrc || !originalSrc || editedSrc === originalSrc) return;
+  const startHold = () => {
+    if (!editedSrc || !originalSrc || editedSrc === originalSrc) return false;
     const state = useEditorStore.getState();
     const session = getDocumentSession();
     const matches = (live: typeof state) => {
@@ -43,9 +43,8 @@ export function useHoldToPreviewOriginal(
         target.originalImageSrc === originalSrc
       );
     };
-    if (!matches(state)) return;
-    event.preventDefault();
-    if (endHoldRef.current) return;
+    if (!matches(state)) return false;
+    if (endHoldRef.current) return true;
 
     const hold = { kind, id, editedSrc, originalSrc, session };
     const endHold = () => {
@@ -67,5 +66,18 @@ export function useHoldToPreviewOriginal(
     endHoldRef.current = endHold;
     for (const name of RELEASE_EVENTS) window.addEventListener(name, endHold, true);
     useCanvasInteraction.setState({ originalImagePreview: hold });
+    return true;
+  };
+
+  return {
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0) return;
+      if (startHold()) event.preventDefault();
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+        if (startHold()) event.preventDefault();
+      }
+    },
   };
 }

@@ -52,7 +52,7 @@ describe('TextEditingOverlay Component Tests', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Hello');
   });
 
-  it.each(['Enter', 'Escape'])('commits typed text and exits on %s', (key) => {
+  it('commits typed text and exits on Enter', () => {
     const updateElement = vi.fn();
     const pushHistory = vi.fn();
     const setEditingTextId = vi.fn();
@@ -68,10 +68,34 @@ describe('TextEditingOverlay Component Tests', () => {
 
     const textarea = screen.getByRole('textbox');
     fireEvent.change(textarea, { target: { value: 'Edited text' } });
-    fireEvent.keyDown(textarea, { key });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
 
     expect(updateElement).toHaveBeenCalledWith('text-1', { text: 'Edited text' });
     expect(pushHistory).toHaveBeenCalled();
+    expect(setEditingTextId).toHaveBeenCalledWith(null);
+  });
+
+  it('cancels typed draft without committing on Escape (even if followed by blur)', () => {
+    const updateElement = vi.fn();
+    const pushHistory = vi.fn();
+    const setEditingTextId = vi.fn();
+
+    render(
+      <TextEditingOverlay
+        {...baseProps}
+        updateElement={updateElement}
+        pushHistory={pushHistory}
+        setEditingTextId={setEditingTextId}
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'Discarded draft' } });
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    fireEvent.blur(textarea);
+
+    expect(updateElement).not.toHaveBeenCalled();
+    expect(pushHistory).not.toHaveBeenCalled();
     expect(setEditingTextId).toHaveBeenCalledWith(null);
   });
 

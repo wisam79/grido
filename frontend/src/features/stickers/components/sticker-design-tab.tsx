@@ -115,7 +115,7 @@ export function StickerDesignTab({
                 aria-label="توليفة عشوائية"
                 title="توليفة عشوائية"
                 className={cn(
-                  'h-6 px-2 rounded-md border border-border/60 bg-background/70 hover:bg-accent text-mini font-semibold text-foreground/85 inline-flex items-center gap-1 transition-colors cursor-pointer',
+                  'coarse-touch-target h-7 px-2.5 rounded-md border border-border/60 bg-background/70 hover:bg-accent text-mini font-semibold text-foreground/85 inline-flex items-center gap-1 transition-colors cursor-pointer',
                   FOCUS_RING,
                 )}
               >
@@ -155,10 +155,14 @@ export function StickerDesignTab({
                         <TooltipTrigger asChild>
                           <button
                             type="button"
+                            aria-label={`استعادة ${field.label}`}
                             onClick={() => onFieldChange(field.id, field.defaultValue)}
-                            className="w-5 h-5 flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer rounded transition-colors"
+                            className={cn(
+                              'coarse-touch-target w-7 h-7 flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer rounded-md transition-colors',
+                              FOCUS_RING,
+                            )}
                           >
-                            <ArrowCounterClockwise className="w-3 h-3" />
+                            <ArrowCounterClockwise aria-hidden="true" className="w-3.5 h-3.5" />
                           </button>
                         </TooltipTrigger>
                         <TooltipContent side="top" className="text-xs font-cairo">

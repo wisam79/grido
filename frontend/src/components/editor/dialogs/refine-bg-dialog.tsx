@@ -781,10 +781,10 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
           </div>
         </DialogHeader>
 
-        <div className="flex flex-1 min-h-0 overflow-hidden">
+        <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden">
           {/* الأدوات - Sidebar */}
           <div
-            className="w-60 border-e border-border/40 bg-muted/10 p-3.5 flex flex-col gap-4 shrink-0 overflow-y-auto custom-scrollbar"
+            className="w-full md:w-60 max-h-[40vh] md:max-h-none border-b md:border-b-0 md:border-e border-border/40 bg-muted/10 p-3.5 flex flex-col gap-4 shrink-0 overflow-y-auto custom-scrollbar"
             onMouseEnter={() => setCursorPos((p) => ({ ...p, visible: false }))}
           >
             <div className="space-y-1.5">
@@ -1033,7 +1033,7 @@ export function RefineBgDialog({ open, onOpenChange, element, onSave }: RefineBg
               <div
                 aria-hidden="true"
                 className={cn(
-                  'absolute pointer-events-none rounded-full border border-foreground/85 shadow-sm z-10 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center',
+                  'absolute pointer-events-none rounded-full border border-foreground/85 shadow-sm z-(--z-canvas-overlay) -translate-x-1/2 -translate-y-1/2 flex items-center justify-center',
                   tool === 'erase' && 'bg-destructive/15',
                   tool === 'defringe' && 'bg-primary/15',
                   tool === 'restore' && 'bg-success/15',

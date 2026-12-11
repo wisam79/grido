@@ -32,6 +32,8 @@ export interface HorizontalRulerProps {
   marginPx?: number;
   /** اختياري */
   selectionBounds?: SelectionBoundsProjection | null;
+  /** هل الخطوط الإرشادية مقفلة */
+  guidesLocked?: boolean;
   /** بدء سحب خط إرشادي جديد من المسطرة */
   onPointerDown?: (e: React.PointerEvent<SVGSVGElement>) => void;
 }
@@ -52,6 +54,8 @@ export interface VerticalRulerProps {
   marginPx?: number;
   /** اختياري */
   selectionBounds?: SelectionBoundsProjection | null;
+  /** هل الخطوط الإرشادية مقفلة */
+  guidesLocked?: boolean;
   /** بدء سحب خط إرشادي جديد من المسطرة */
   onPointerDown?: (e: React.PointerEvent<SVGSVGElement>) => void;
 }
@@ -78,6 +82,7 @@ export const HorizontalRuler = React.memo(function HorizontalRuler({
   unit = 'mm',
   marginPx = 0,
   selectionBounds,
+  guidesLocked = false,
   onPointerDown,
 }: HorizontalRulerProps) {
   const span = getUnitSpan(mmWidth, pxWidth, unit);
@@ -184,7 +189,10 @@ export const HorizontalRuler = React.memo(function HorizontalRuler({
       width={viewportWidth}
       height={RULER_THICKNESS}
       onPointerDown={onPointerDown}
-      className="bg-ruler-surface text-foreground overflow-hidden select-none block cursor-ns-resize"
+      className={cn(
+        'bg-ruler-surface text-foreground overflow-hidden select-none block',
+        guidesLocked ? 'cursor-default' : 'cursor-ns-resize',
+      )}
       style={{ touchAction: 'none' }}
     >
       <defs>
@@ -347,6 +355,7 @@ export const VerticalRuler = React.memo(function VerticalRuler({
   unit = 'mm',
   marginPx = 0,
   selectionBounds,
+  guidesLocked = false,
   onPointerDown,
 }: VerticalRulerProps) {
   const span = getUnitSpan(mmHeight, pxHeight, unit);
@@ -470,7 +479,10 @@ export const VerticalRuler = React.memo(function VerticalRuler({
       width={RULER_THICKNESS}
       height={viewportHeight}
       onPointerDown={onPointerDown}
-      className="bg-ruler-surface text-foreground overflow-hidden select-none block cursor-ew-resize"
+      className={cn(
+        'bg-ruler-surface text-foreground overflow-hidden select-none block',
+        guidesLocked ? 'cursor-default' : 'cursor-ew-resize',
+      )}
       style={{ touchAction: 'none' }}
     >
       <defs>

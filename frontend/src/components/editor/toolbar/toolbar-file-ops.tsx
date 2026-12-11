@@ -345,7 +345,7 @@ export function ToolbarFileOps() {
       <AlertDialog open={isClearAlertOpen} onOpenChange={setIsClearAlertOpen}>
         <AlertDialogContent
           dir="rtl"
-          className="rounded-lg border border-border/80 dark:border-white/10 fluent-specular shadow-fluent-16 bg-card"
+          className="border border-border/80 dark:border-white/10 fluent-specular shadow-fluent-16 bg-card"
         >
           <AlertDialogHeader>
             <AlertDialogTitle className="font-cairo text-start">مسح مساحة العمل</AlertDialogTitle>

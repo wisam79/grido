@@ -146,25 +146,25 @@ export function KeyboardShortcutsDialog() {
               <div className="bg-muted/30 rounded-md border border-border/40 p-2 space-y-1">
                 {cat.items.map((shortcut, itemIdx) => (
                   <React.Fragment key={itemIdx}>
-                    <div className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-muted/50 transition-colors text-xs">
+                    <div className="flex items-center justify-between py-1.5 px-2 rounded-md hover:bg-muted/50 transition-colors text-xs">
                       <span className="text-foreground/90 font-medium text-xs">
                         {shortcut.label}
                       </span>
                       <div className="flex items-center gap-1.5" dir="ltr">
                         {shortcut.keys.map((key, i) => (
-                          <span
+                          <kbd
                             key={i}
                             className="px-2 py-0.5 bg-background border border-border/70 rounded-md text-xs font-bold font-mono text-foreground shadow-2xs flex items-center justify-center min-w-8 h-6"
                           >
                             {key === 'الأسهم' ? (
-                              <div className="flex items-center gap-0.5">
+                              <span className="flex items-center gap-0.5">
                                 <ArrowUp className="w-3.5 h-3.5 shrink-0" weight="bold" />
                                 <ArrowDown className="w-3.5 h-3.5 shrink-0" weight="bold" />
-                              </div>
+                              </span>
                             ) : (
                               key
                             )}
-                          </span>
+                          </kbd>
                         ))}
                       </div>
                     </div>

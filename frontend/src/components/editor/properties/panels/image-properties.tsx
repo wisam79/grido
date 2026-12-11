@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { toast } from 'sonner';
 
 import { requestStickerReedit } from '@/components/editor/dialogs/sticker-reedit-bus';
@@ -96,7 +96,7 @@ export function ImageAdjustProperties({
   const hasColorChanges = hasImageColorChanges(element, true);
 
   return (
-    <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
+    <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150 font-cairo">
       {/* بطاقة 1: تعديل الألوان */}
       <FluentSection
         title="تعديل الألوان"
@@ -207,7 +207,7 @@ export function ImageFiltersSection({ element, onUpdate }: ImagePropertiesProps)
  */
 export function ImageEffectsProperties({ element, onUpdate }: ImagePropertiesProps) {
   return (
-    <div className="space-y-2.5 font-cairo animate-in fade-in duration-150">
+    <div className="space-y-2.5 font-cairo motion-safe:animate-in motion-safe:fade-in duration-150">
       {/* 🎴 بطاقة 1: المرشحات */}
       <ImageFiltersSection element={element} onUpdate={onUpdate} />
 
@@ -296,6 +296,14 @@ export function ImageStyleProperties({ element, onUpdate }: ImagePropertiesProps
     useFaceFrame(onUpdate);
 
   const isMountedRef = useRef(true);
+  const compareCleanupRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      compareCleanupRef.current?.();
+      compareCleanupRef.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -333,7 +341,7 @@ export function ImageStyleProperties({ element, onUpdate }: ImagePropertiesProps
   };
 
   return (
-    <div className="space-y-2.5 font-cairo animate-in fade-in duration-150">
+    <div className="space-y-2.5 font-cairo motion-safe:animate-in motion-safe:fade-in duration-150">
       {element.stickerSource && (
         <FluentSection title="استوديو الملصقات">
           <div className="grid grid-cols-2 gap-1.5">
@@ -668,7 +676,7 @@ export function ImageStyleProperties({ element, onUpdate }: ImagePropertiesProps
         )}
 
         {Boolean(element.originalImageSrc && element.originalImageSrc !== element.imageSrc) && (
-          <div className="space-y-1.5 pt-2 border-t border-border/40 animate-in fade-in duration-150">
+          <div className="space-y-1.5 pt-2 border-t border-border/40 motion-safe:animate-in motion-safe:fade-in duration-150">
             <div className="grid grid-cols-2 gap-1.5">
               <Button
                 variant="outline"
@@ -709,23 +717,27 @@ export function ImageStyleProperties({ element, onUpdate }: ImagePropertiesProps
                 size="sm"
                 className="h-8 rounded-md border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/40 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer select-none active:bg-primary-action active:text-primary-foreground shadow-2xs"
                 onPointerDown={() => {
+                  compareCleanupRef.current?.();
                   const curr = element.imageSrc;
-                  onUpdate(element.id, { imageSrc: element.originalImageSrc });
-                  // 🛡️ تنظيف شامل: pointercancel/blur يغطيان رفع المؤشر خارج
-                  // النافذة أو فقدان التركيز — كان mouseup وحده يترك الصورة
-                  // الأصلية معروضة ومستمعاً معلقاً حتى نقرة تالٍ.
-                  // التسجيل في onPointerDown **وحده**: الجمع بين onMouseDown
-                  // و onTouchStart كان يسجّل مجموعتين مستقلتين على اللمس،
-                  // والثانية تتسرب وتُعيد تطبيق قيمة قديمة بعد رفع الإصبع.
-                  const restore = () => {
-                    onUpdate(element.id, { imageSrc: curr });
-                    cleanup();
-                  };
+                  const targetId = element.id;
+                  onUpdate(targetId, { imageSrc: element.originalImageSrc });
+                  let restored = false;
                   const cleanup = () => {
                     window.removeEventListener('pointerup', restore);
                     window.removeEventListener('pointercancel', restore);
                     window.removeEventListener('blur', restore);
+                    if (compareCleanupRef.current === forceCleanup) {
+                      compareCleanupRef.current = null;
+                    }
                   };
+                  const forceCleanup = () => {
+                    if (restored) return;
+                    restored = true;
+                    onUpdate(targetId, { imageSrc: curr });
+                    cleanup();
+                  };
+                  const restore = () => forceCleanup();
+                  compareCleanupRef.current = forceCleanup;
                   window.addEventListener('pointerup', restore);
                   window.addEventListener('pointercancel', restore);
                   window.addEventListener('blur', restore);

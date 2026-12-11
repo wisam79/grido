@@ -19,7 +19,7 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
-import { FluentTooltip as TooltipBtn } from '@/components/ui/blocks';
+import { FluentEmptyState, FluentTooltip as TooltipBtn } from '@/components/ui/blocks';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -58,6 +58,7 @@ import { pxToMm } from '@/lib/canvas/units';
 import { useEditorStore } from '@/lib/editor-store';
 import { buildElementLayerMovePatches, getReorderableLayerIds } from '@/lib/selection-properties';
 import { getEffectiveDpi } from '@/lib/templates';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
 import { cn } from '@/lib/utils';
 
 import type { CanvasElement } from '@/lib/editor-store';
@@ -388,7 +389,7 @@ const SortableLayerItem = React.memo(
               onMouseDown={(e) => e.stopPropagation()}
               placeholder={getLayerLabel(el, layerNumber)}
               aria-label="اسم الطبقة"
-              className="min-w-0 flex-1 h-6 rounded-sm border border-primary/60 bg-background px-1.5 text-xs font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="min-w-0 flex-1 h-7 rounded-sm border border-primary/60 bg-background px-1.5 text-xs font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
           </div>
         ) : (
@@ -772,15 +773,19 @@ export function LayersList({
 
   // ── Empty ───────────────────────────────────────────────────────────────
   if (elements.length === 0) {
-    // أيقونة باهتة نظيفة كعلامة مائية خالية من أي حشو نصي
     return (
-      <div className="min-h-[60vh] w-full select-none flex flex-col items-center justify-center animate-in fade-in duration-100 text-center px-4">
-        <TooltipBtn
-          content="لا توجد طبقات بعد — أضف من الملصقات أو الأشكال أو النصوص"
-          side="bottom"
-        >
-          <Layer className="h-6 w-6 scale-500 text-muted-foreground/20" />
-        </TooltipBtn>
+      <div className="min-h-[45vh] w-full select-none flex items-center justify-center motion-safe:animate-in motion-safe:fade-in duration-100">
+        <FluentEmptyState
+          icon={
+            <Layer
+              role="img"
+              aria-label="لا توجد طبقات بعد — أضف من الملصقات أو الأشكال أو النصوص"
+              className="w-8 h-8 text-muted-foreground"
+            />
+          }
+          title="لا توجد طبقات بعد"
+          description="أضف صورة أو نصاً أو شكلاً لتنظيم الطبقات هنا"
+        />
       </div>
     );
   }
@@ -788,7 +793,7 @@ export function LayersList({
   // ── Filtered empty ─────────────────────────────────────────────────────
   if (isFiltered && filtered.length === 0) {
     return (
-      <div className="rounded-md border border-border/60 bg-card/40 p-6 text-center flex flex-col items-center gap-3 animate-in fade-in duration-100">
+      <div className="rounded-md border border-border/60 bg-card/40 p-6 text-center flex flex-col items-center gap-3 motion-safe:animate-in motion-safe:fade-in duration-100">
         <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center text-muted-foreground border border-border/60">
           <MagnifyingGlass className="w-5 h-5" />
         </div>
@@ -902,7 +907,10 @@ export function LayersList({
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center justify-between w-full text-start px-3 h-9 hover:bg-muted/40 transition-colors"
+        className={cn(
+          'flex items-center justify-between w-full text-start px-3 h-9 hover:bg-muted/40 transition-colors cursor-pointer',
+          FOCUS_RING,
+        )}
       >
         <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
           <span className="w-6 h-6 rounded-md bg-primary/10 border border-primary/15 flex items-center justify-center text-primary shrink-0">
@@ -922,7 +930,7 @@ export function LayersList({
         />
       </button>
       {expanded && (
-        <div className="px-2 pb-2 pt-2 border-t border-border/40 bg-muted/20 animate-in fade-in duration-150">
+        <div className="px-2 pb-2 pt-2 border-t border-border/40 bg-muted/20 motion-safe:animate-in motion-safe:fade-in duration-150">
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}

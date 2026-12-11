@@ -95,7 +95,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
 
   return (
     <ColorPanel wheelPosition="top">
-      <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
+      <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150 font-cairo">
         <FluentSection title="الظل والتوهج">
           <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="أنماط الظل">
             {TEXT_SHADOW_PRESETS.map((p) => (
@@ -112,7 +112,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
           </div>
 
           {shadowActive && (
-            <div className="space-y-2.5 rounded-lg border border-border/60 bg-muted/50 p-2.5 animate-in fade-in duration-100">
+            <div className="space-y-2.5 rounded-md border border-border/60 bg-muted/50 p-2.5 motion-safe:animate-in motion-safe:fade-in duration-100">
               <ControlRow label="اللون">
                 <ColorField
                   color={element.shadowColor || '#000000'}
@@ -125,6 +125,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
               <FluentSliderField
                 label="التمويه"
                 value={element.shadowBlur ?? 10}
+                defaultValue={0}
                 min={0}
                 max={40}
                 step={1}
@@ -137,6 +138,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
                   <FluentSliderField
                     label="إزاحة X"
                     value={element.shadowOffsetX ?? 0}
+                    defaultValue={0}
                     min={-25}
                     max={25}
                     step={1}
@@ -147,6 +149,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
                   <FluentSliderField
                     label="إزاحة Y"
                     value={element.shadowOffsetY ?? 0}
+                    defaultValue={0}
                     min={-25}
                     max={25}
                     step={1}
@@ -159,6 +162,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
               <FluentSliderField
                 label="الكثافة"
                 value={Math.round((element.shadowOpacity ?? 0.5) * 100)}
+                defaultValue={0}
                 min={0}
                 max={100}
                 step={1}
@@ -194,7 +198,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
           </div>
 
           {bgMode !== 'none' && (
-            <div className="space-y-2.5 rounded-lg border border-border/60 bg-muted/50 p-2.5 animate-in fade-in duration-100">
+            <div className="space-y-2.5 rounded-md border border-border/60 bg-muted/50 p-2.5 motion-safe:animate-in motion-safe:fade-in duration-100">
               <ControlRow label="اللون">
                 <ColorField
                   color={element.textBgColor || TEXT_BACKGROUND_DEFAULT_COLOR}
@@ -207,6 +211,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
               <FluentSliderField
                 label="سمك الإطار"
                 value={element.textBgBorderWidth ?? 0}
+                defaultValue={0}
                 min={0}
                 max={20}
                 step={0.5}
@@ -222,18 +227,21 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
                 }
                 onCommit={pushHistory}
               />
-              <ControlRow label="لون الإطار">
-                <ColorField
-                  color={element.textBgBorderColor || '#000000'}
-                  onChange={(val) => update({ textBgBorderColor: val })}
-                  onCommit={pushHistory}
-                  swatchOnly
-                  ariaLabel="لون إطار الشارة"
-                />
-              </ControlRow>
+              {(element.textBgBorderWidth ?? 0) > 0 && (
+                <ControlRow label="لون الإطار">
+                  <ColorField
+                    color={element.textBgBorderColor || '#000000'}
+                    onChange={(val) => update({ textBgBorderColor: val })}
+                    onCommit={pushHistory}
+                    swatchOnly
+                    ariaLabel="لون إطار الشارة"
+                  />
+                </ControlRow>
+              )}
               <FluentSliderField
                 label="حشوة أفقية"
                 value={element.textBgPaddingX ?? element.textBgPadding ?? 12}
+                defaultValue={12}
                 min={0}
                 max={48}
                 step={1}
@@ -244,6 +252,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
               <FluentSliderField
                 label="حشوة رأسية"
                 value={element.textBgPaddingY ?? element.textBgPadding ?? 6}
+                defaultValue={6}
                 min={0}
                 max={36}
                 step={1}
@@ -255,6 +264,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
                 <FluentSliderField
                   label="الاستدارة"
                   value={element.textBgRadius ?? 6}
+                  defaultValue={6}
                   min={0}
                   max={64}
                   step={1}
@@ -306,6 +316,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
             <FluentSliderField
               label="الزاوية"
               value={curve}
+              defaultValue={0}
               min={-100}
               max={100}
               step={5}
@@ -314,7 +325,7 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
               onCommit={pushHistory}
               onDragStart={() => setIsDraggingCurve(true)}
               onDragEnd={() => setIsDraggingCurve(false)}
-              className="animate-in fade-in duration-100"
+              className="motion-safe:animate-in motion-safe:fade-in duration-100"
             />
           )}
         </FluentSection>

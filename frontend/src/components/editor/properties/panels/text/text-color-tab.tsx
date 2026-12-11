@@ -1,5 +1,6 @@
 import { FluentSection, FluentSliderField } from '@/components/ui/blocks';
 import { useEditorStore } from '@/lib/editor-store';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
 import { cn } from '@/lib/utils';
 
 import { ColorField, ColorPanel } from '../../color-panel';
@@ -17,7 +18,7 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
 
   return (
     <ColorPanel wheelPosition="top">
-      <div className="space-y-2.5 animate-in fade-in duration-150 font-cairo">
+      <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150 font-cairo">
         {/* 🎴 بطاقة 1: تعبئة ولون النص */}
         <FluentSection
           title="تعبئة النص"
@@ -25,7 +26,7 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
           defaultOpen={true}
           action={
             element.fillType && element.fillType !== 'solid' ? (
-              <span className="rounded-sm border border-border/60 bg-muted px-1.5 py-0.5 text-2xs font-semibold text-muted-foreground select-none">
+              <span className="rounded-sm border border-border/60 bg-muted px-1.5 py-0.5 text-mini font-semibold text-muted-foreground select-none">
                 {element.fillType === 'linear'
                   ? 'خطي'
                   : element.fillType === 'radial'
@@ -101,12 +102,13 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
                   }}
                   onCommit={() => useEditorStore.getState().pushHistory()}
                   swatchOnly
-                  className="w-6 h-6 rounded-md shadow-2xs border border-white/10"
+                  className="coarse-touch-target w-7 h-7 rounded-md shadow-2xs border border-border/70"
                   ariaLabel="لون إطار النص"
                 />
               )}
               <button
                 type="button"
+                aria-pressed={hasStroke}
                 onClick={() => {
                   if (hasStroke) {
                     onUpdate(element.id, { strokeWidth: 0 });
@@ -115,9 +117,10 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
                   }
                   useEditorStore.getState().pushHistory();
                 }}
-                aria-label={hasStroke ? 'مفعّل' : 'إضافة'}
+                aria-label={hasStroke ? 'حد النص مفعّل (اضغط لإزالة الحد)' : 'إضافة حد للنص'}
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-mini font-semibold transition-colors cursor-pointer select-none',
+                  'coarse-touch-target flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-mini font-semibold transition-colors cursor-pointer select-none',
+                  FOCUS_RING,
                   hasStroke
                     ? 'border-border/80 bg-card text-foreground shadow-2xs dark:border-white/15'
                     : 'border-border/70 bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -130,10 +133,11 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
           }
         >
           {hasStroke && (
-            <div className="space-y-2.5 animate-in fade-in duration-150">
+            <div className="space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150">
               <FluentSliderField
                 label="سماكة الحد"
                 value={element.strokeWidth ?? 2}
+                defaultValue={0}
                 min={0.5}
                 max={20}
                 step={0.5}
@@ -150,6 +154,7 @@ export function TextColorTab({ element, onUpdate }: TextTabProps) {
           <FluentSliderField
             label="شفافية النص"
             value={currentOpacity}
+            defaultValue={100}
             min={0}
             max={100}
             step={1}

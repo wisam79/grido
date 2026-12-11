@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +14,7 @@ import { Slider } from '@/components/ui/slider';
 import { useCanvasInteraction } from '@/lib/canvas/canvas-interaction-store';
 import { getElementVisualBox } from '@/lib/canvas/element-geometry';
 import { getCachedImageDimensions, resolveImageDimensions } from '@/lib/canvas/image-dimensions';
+import { CANVAS_VIEW_TRANSFORM_EVENT, clientToLocal } from '@/lib/canvas/viewport-geometry';
 import { useEditorStore } from '@/lib/editor-store';
 import {
   IMAGE_CROP_MAX_ZOOM,
@@ -25,6 +27,8 @@ import {
   panImageCropByDelta,
 } from '@/lib/export/export-primitives';
 import { getDocumentSession } from '@/lib/io/document-session';
+
+import { useCanvasOverlayHost } from './canvas-overlay-host';
 
 import type { ImageCropFraming } from '@/lib/export/export-primitives';
 import type { CanvasElement, ImageElement } from '@/lib/store/types';
@@ -80,6 +84,85 @@ function ImageCropOverlaySession({
   const overlayRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const settledRef = useRef(false);
+  const overlayHost = useCanvasOverlayHost();
+  const showRuler = useEditorStore((s) => s.showRuler);
+  const [canvasBox, setCanvasBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const toolbarObserverRef = useRef<ResizeObserver | null>(null);
+  const [toolbarSize, setToolbarSize] = useState({ w: 360, h: 36 });
+
+  const attachToolbar = useCallback((node: HTMLDivElement | null) => {
+    toolbarObserverRef.current?.disconnect();
+    toolbarObserverRef.current = null;
+    if (!node) return;
+    const measure = () => {
+      const w = node.offsetWidth;
+      const h = node.offsetHeight;
+      if (w > 0 && h > 0) {
+        setToolbarSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(node);
+      toolbarObserverRef.current = ro;
+    }
+  }, []);
+
+  useEffect(() => () => toolbarObserverRef.current?.disconnect(), []);
+
+  useEffect(() => {
+    const canvasEl = document.getElementById('canvas-area');
+    if (!overlayHost || !canvasEl) {
+      return;
+    }
+    const scroller = canvasEl.closest('.workspace-grid');
+    const measure = () => {
+      const hostRect = overlayHost.getBoundingClientRect();
+      const rect = canvasEl.getBoundingClientRect();
+      if (hostRect.width <= 0 || rect.width <= 0) return;
+      const local = clientToLocal(
+        hostRect,
+        { w: overlayHost.clientWidth, h: overlayHost.clientHeight },
+        rect.left,
+        rect.top,
+      );
+      const next = {
+        left: local.x,
+        top: local.y,
+        width: rect.width / local.scaleX,
+        height: rect.height / local.scaleY,
+      };
+      setCanvasBox((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next,
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(canvasEl);
+    ro.observe(overlayHost);
+    window.addEventListener('resize', measure);
+    scroller?.addEventListener('scroll', measure, { passive: true });
+    scroller?.addEventListener(CANVAS_VIEW_TRANSFORM_EVENT, measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+      scroller?.removeEventListener('scroll', measure);
+      scroller?.removeEventListener(CANVAS_VIEW_TRANSFORM_EVENT, measure);
+      setCanvasBox(null);
+    };
+  }, [overlayHost]);
 
   const [initial] = useState<CropInitialSnapshot>(() => {
     const store = useEditorStore.getState();
@@ -374,9 +457,50 @@ function ImageCropOverlaySession({
   const vbTop = visualBox.y * displayH;
   const vbWidth = visualBox.width * displayW;
   const vbHeight = visualBox.height * displayH;
-  const toolbarCenterX = Math.max(16, Math.min(Math.max(16, displayW - 16), vbLeft + vbWidth / 2));
-  const placeBelow = vbTop < 48;
-  const toolbarTop = placeBelow ? vbTop + vbHeight + 8 : vbTop - 44;
+  const halfToolbarW = toolbarSize.w / 2;
+  const toolbarH = toolbarSize.h;
+  const placeBelow = vbTop < toolbarH + 12;
+  const rawTop = placeBelow ? vbTop + vbHeight + 8 : vbTop - toolbarH - 8;
+
+  const canPortalToolbar = Boolean(overlayHost && canvasBox && canvasBox.width >= 2);
+  let toolbarStyle: React.CSSProperties;
+  if (canPortalToolbar && overlayHost && canvasBox) {
+    const sx = displayW > 0 ? canvasBox.width / displayW : 1;
+    const sy = displayH > 0 ? canvasBox.height / displayH : 1;
+    const hostW = overlayHost.clientWidth;
+    const hostH = overlayHost.clientHeight;
+    const rulerInset = showRuler ? 20 : 0;
+    const scrollbarInset = 20;
+    const minLeft = rulerInset + 8;
+    const maxRight = Math.max(minLeft, hostW - scrollbarInset - 8);
+    const minTop = rulerInset + 8;
+    const maxBottom = Math.max(minTop, hostH - scrollbarInset - 8);
+    const preferredLeft = canvasBox.left + (vbLeft + vbWidth / 2) * sx - halfToolbarW;
+    const preferredTop = canvasBox.top + rawTop * sy;
+    const clampedLeft = Math.max(
+      minLeft,
+      Math.min(preferredLeft, Math.max(minLeft, maxRight - toolbarSize.w)),
+    );
+    const clampedTop = Math.max(
+      minTop,
+      Math.min(preferredTop, Math.max(minTop, maxBottom - toolbarH)),
+    );
+    toolbarStyle = {
+      left: `${clampedLeft}px`,
+      top: `${clampedTop}px`,
+      maxWidth: `${Math.max(180, maxRight - minLeft)}px`,
+    };
+  } else {
+    const minCenter = Math.min(displayW / 2, halfToolbarW + 8);
+    const maxCenter = Math.max(minCenter, displayW - halfToolbarW - 8);
+    const toolbarCenterX = Math.max(minCenter, Math.min(maxCenter, vbLeft + vbWidth / 2));
+    const clampedTop = Math.max(8, Math.min(rawTop, Math.max(8, displayH - toolbarH - 8)));
+    toolbarStyle = {
+      left: `${toolbarCenterX}px`,
+      top: `${clampedTop}px`,
+      transform: 'translateX(-50%)',
+    };
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
@@ -446,127 +570,131 @@ function ImageCropOverlaySession({
       >
         {/* شبكة التثليث الإرشادية أثناء ضبط الكادر */}
         <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute inset-y-0 left-1/3 w-px bg-white/45 shadow-2xs" />
-          <div className="absolute inset-y-0 left-2/3 w-px bg-white/45 shadow-2xs" />
-          <div className="absolute inset-x-0 top-1/3 h-px bg-white/45 shadow-2xs" />
-          <div className="absolute inset-x-0 top-2/3 h-px bg-white/45 shadow-2xs" />
+          <div className="absolute inset-y-0 left-1/3 w-px bg-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)]" />
+          <div className="absolute inset-y-0 left-2/3 w-px bg-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)]" />
+          <div className="absolute inset-x-0 top-1/3 h-px bg-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)]" />
+          <div className="absolute inset-x-0 top-2/3 h-px bg-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)]" />
         </div>
       </div>
 
-      {/* شريط ضبط الكادر المدمج العائم */}
-      <div
-        data-testid="image-crop-toolbar"
-        data-crop-overlay="true"
-        dir="rtl"
-        onPointerDown={(e) => e.stopPropagation()}
-        className="absolute pointer-events-auto rounded-lg bg-card border border-border/80 shadow-fluent-8 fluent-specular px-2 py-1 flex items-center gap-1.5 font-cairo whitespace-nowrap"
-        style={{
-          left: `${toolbarCenterX}px`,
-          top: `${toolbarTop}px`,
-          transform: 'translateX(-50%)',
-        }}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label="تصغير الكادر"
-          title="تصغير الكادر"
-          disabled={currentZoom <= IMAGE_CROP_MIN_ZOOM}
-          onClick={() =>
-            applyFraming(clampImageCropZoom(currentZoom - 0.25), imgEl.cropPanX, imgEl.cropPanY)
-          }
-          className="h-7 w-7 p-0 rounded-md"
-        >
-          <MagnifyingGlassMinus className="w-3.5 h-3.5" weight="regular" />
-        </Button>
+      {(() => {
+        const toolbarNode = (
+          <div
+            ref={attachToolbar}
+            data-testid="image-crop-toolbar"
+            data-crop-overlay="true"
+            dir="rtl"
+            onKeyDown={handleKeyDown}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute z-(--z-quick-bar) pointer-events-auto rounded-lg bg-card border border-border/80 shadow-fluent-8 fluent-specular px-2 py-1 flex items-center gap-1.5 font-cairo whitespace-nowrap overflow-x-auto"
+            style={toolbarStyle}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="تصغير الكادر"
+              title="تصغير الكادر"
+              disabled={currentZoom <= IMAGE_CROP_MIN_ZOOM}
+              onClick={() =>
+                applyFraming(clampImageCropZoom(currentZoom - 0.25), imgEl.cropPanX, imgEl.cropPanY)
+              }
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md"
+            >
+              <MagnifyingGlassMinus className="w-3.5 h-3.5" weight="regular" />
+            </Button>
 
-        <Slider
-          min={IMAGE_CROP_MIN_ZOOM * 100}
-          max={IMAGE_CROP_MAX_ZOOM * 100}
-          step={5}
-          value={[currentZoomPct]}
-          aria-label="تكبير الكادر"
-          onValueChange={(vals) => {
-            const nextZoom = clampImageCropZoom((vals[0] ?? 100) / 100);
-            applyFraming(nextZoom, imgEl.cropPanX, imgEl.cropPanY);
-          }}
-          className="w-20"
-        />
+            <Slider
+              min={IMAGE_CROP_MIN_ZOOM * 100}
+              max={IMAGE_CROP_MAX_ZOOM * 100}
+              step={5}
+              value={[currentZoomPct]}
+              aria-label="نسبة تكبير الكادر"
+              onValueChange={(vals) => {
+                const nextZoom = clampImageCropZoom((vals[0] ?? 100) / 100);
+                applyFraming(nextZoom, imgEl.cropPanX, imgEl.cropPanY);
+              }}
+              className="w-20"
+            />
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label="تكبير الكادر"
-          title="تكبير الكادر"
-          disabled={currentZoom >= IMAGE_CROP_MAX_ZOOM}
-          onClick={() =>
-            applyFraming(clampImageCropZoom(currentZoom + 0.25), imgEl.cropPanX, imgEl.cropPanY)
-          }
-          className="h-7 w-7 p-0 rounded-md"
-        >
-          <MagnifyingGlassPlus className="w-3.5 h-3.5" weight="regular" />
-        </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="تكبير الكادر"
+              title="تكبير الكادر"
+              disabled={currentZoom >= IMAGE_CROP_MAX_ZOOM}
+              onClick={() =>
+                applyFraming(clampImageCropZoom(currentZoom + 0.25), imgEl.cropPanX, imgEl.cropPanY)
+              }
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md"
+            >
+              <MagnifyingGlassPlus className="w-3.5 h-3.5" weight="regular" />
+            </Button>
 
-        <span
-          className="text-mini font-mono tabular-nums text-foreground min-w-[4ch] text-center select-none"
-          dir="ltr"
-        >
-          {currentZoomPct}%
-        </span>
+            <span
+              className="text-mini font-mono tabular-nums text-foreground min-w-[4ch] text-center select-none"
+              dir="ltr"
+            >
+              {currentZoomPct}%
+            </span>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label="إعادة ضبط الكادر"
-          title="إعادة ضبط الكادر"
-          disabled={!hasCustomCrop}
-          onClick={() => applyFraming(1, 0, 0)}
-          className="h-7 w-7 p-0 rounded-md"
-        >
-          <ArrowCounterClockwise className="w-3.5 h-3.5" weight="regular" />
-        </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="إعادة ضبط الكادر"
+              title="إعادة ضبط الكادر"
+              disabled={!hasCustomCrop}
+              onClick={() => applyFraming(1, 0, 0)}
+              className="coarse-touch-target h-7 w-7 p-0 rounded-md"
+            >
+              <ArrowCounterClockwise className="w-3.5 h-3.5" weight="regular" />
+            </Button>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="قص وتدوير متقدم"
-          title="فتح نافذة القص والتدوير المتقدم"
-          onClick={() => {
-            const targetId = imgEl.id;
-            handleCancel();
-            onOpenAdvancedCrop(targetId);
-          }}
-          className="h-7 px-2 gap-1 text-xs rounded-md"
-        >
-          <Crop className="w-3.5 h-3.5" weight="regular" />
-          <span>قص متقدم</span>
-        </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="قص وتدوير متقدم"
+              title="فتح نافذة القص والتدوير المتقدم"
+              onClick={() => {
+                const targetId = imgEl.id;
+                handleCancel();
+                onOpenAdvancedCrop(targetId);
+              }}
+              className="h-7 px-2 gap-1 text-xs rounded-md"
+            >
+              <Crop className="w-3.5 h-3.5" weight="regular" />
+              <span>قص متقدم</span>
+            </Button>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={handleCancel}
-          className="h-7 px-2 gap-1 text-xs rounded-md text-muted-foreground hover:text-foreground"
-        >
-          <X className="w-3.5 h-3.5" weight="bold" />
-          <span>إلغاء</span>
-        </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleCancel}
+              className="h-7 px-2 gap-1 text-xs rounded-md text-muted-foreground hover:text-foreground"
+            >
+              <X className="w-3.5 h-3.5" weight="bold" />
+              <span>إلغاء</span>
+            </Button>
 
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleCommit}
-          className="h-7 px-2.5 gap-1 text-xs rounded-md bg-primary-action hover:bg-primary-action-hover text-primary-foreground"
-        >
-          <Check className="w-3.5 h-3.5" weight="bold" />
-          <span>تم</span>
-        </Button>
-      </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCommit}
+              className="h-7 px-2.5 gap-1 text-xs rounded-md bg-primary-action hover:bg-primary-action-hover text-primary-foreground"
+            >
+              <Check className="w-3.5 h-3.5" weight="bold" />
+              <span>تم</span>
+            </Button>
+          </div>
+        );
+        return canPortalToolbar && overlayHost
+          ? createPortal(toolbarNode, overlayHost)
+          : toolbarNode;
+      })()}
     </div>
   );
 }

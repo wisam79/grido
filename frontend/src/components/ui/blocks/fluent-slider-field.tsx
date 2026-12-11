@@ -6,7 +6,6 @@ import { cn } from '@/lib/utils';
 
 export interface FluentSliderFieldProps {
   label: React.ReactNode;
-  icon?: React.ReactNode;
   value: number;
   min: number;
   max: number;
@@ -44,7 +43,6 @@ function formatNumber(value: number): string {
 
 export const FluentSliderField = React.memo(function FluentSliderField({
   label,
-  icon,
   value,
   min,
   max,
@@ -312,14 +310,14 @@ export const FluentSliderField = React.memo(function FluentSliderField({
   const valueControl = (
     <div dir="ltr" className="flex items-center gap-0.5 shrink-0">
       {defaultValue !== undefined && (
-        <span className="inline-flex h-6 w-6 items-center justify-center shrink-0">
+        <span className="inline-flex h-7 w-7 items-center justify-center shrink-0">
           {canReset && (
             <button
               type="button"
               onClick={resetToDefault}
               aria-label="إعادة تعيين إلى القيمة الافتراضية"
               title="إعادة تعيين"
-              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               <ArrowCounterClockwise className="w-3 h-3" weight="bold" />
             </button>
@@ -376,7 +374,6 @@ export const FluentSliderField = React.memo(function FluentSliderField({
           )}
           title={typeof label === 'string' ? label : undefined}
         >
-          {icon && <span className="text-muted-foreground shrink-0">{icon}</span>}
           <span className="truncate">{label}</span>
         </div>
 
@@ -412,7 +409,6 @@ export const FluentSliderField = React.memo(function FluentSliderField({
     >
       <div className="flex justify-between items-center text-control">
         <div id={labelId} className="flex items-center gap-1.5 font-normal text-foreground/85">
-          {icon && <span className="text-muted-foreground shrink-0">{icon}</span>}
           <span>{label}</span>
         </div>
         {valueControl}

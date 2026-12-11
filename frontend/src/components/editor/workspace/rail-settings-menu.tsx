@@ -35,10 +35,12 @@ import { WORKSPACE_EVENTS } from '@/lib/workspace-events';
 
 interface RailSettingsMenuProps {
   className?: string;
+  side?: 'right' | 'bottom';
 }
 
 export const RailSettingsMenu = React.memo(function RailSettingsMenu({
   className,
+  side = 'right',
 }: RailSettingsMenuProps) {
   const { theme, themeMode, toggleTheme } = useTheme();
   const { zoomScale } = useUiZoom();
@@ -99,7 +101,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent
-          side="right"
+          side={side}
           className="font-cairo text-xs font-semibold py-1 px-2.5 flex items-center gap-2"
         >
           <span>الإعدادات والمظهر</span>
@@ -107,13 +109,13 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
       </Tooltip>
 
       <DropdownMenuContent
-        side="right"
+        side={side}
         align="end"
         sideOffset={10}
-        className="w-72 p-1.5 rounded-lg border fluent-specular font-cairo shadow-fluent-16 z-(--z-menu)"
+        className="w-72 p-1.5 rounded-lg border fluent-specular font-cairo shadow-fluent-16"
       >
         {/* قسم 1: الحساب والترخيص */}
-        <DropdownMenuLabel className="text-3xs text-muted-foreground/70 font-semibold px-2.5 pt-1.5 pb-1 uppercase tracking-wider">
+        <DropdownMenuLabel className="text-mini text-muted-foreground font-semibold px-2.5 pt-1.5 pb-1">
           الحساب والترخيص
         </DropdownMenuLabel>
         <DropdownMenuItem
@@ -136,17 +138,17 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
             </span>
             <div className="flex items-center gap-1.5 mt-0.5">
               {user?.plan === 'trial' ? (
-                <span className="inline-flex items-center gap-1 text-3xs font-medium text-warning">
+                <span className="inline-flex items-center gap-1 text-mini font-medium text-warning">
                   <span className="size-1.5 rounded-full bg-warning" />
                   نسخة تجريبية
                 </span>
               ) : isLicenseActive ? (
-                <span className="inline-flex items-center gap-1 text-3xs font-medium text-success">
+                <span className="inline-flex items-center gap-1 text-mini font-medium text-success">
                   <span className="size-1.5 rounded-full bg-success" />
                   ترخيص مفعّل
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-3xs font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-mini font-medium text-muted-foreground">
                   <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                   غير مفعّل
                 </span>
@@ -158,7 +160,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
         <DropdownMenuSeparator className="my-1.5" />
 
         {/* قسم 2: المظهر والثيم */}
-        <DropdownMenuLabel className="text-3xs text-muted-foreground/70 font-semibold px-2.5 pt-1.5 pb-1 uppercase tracking-wider">
+        <DropdownMenuLabel className="text-mini text-muted-foreground font-semibold px-2.5 pt-1.5 pb-1">
           المظهر والعرض
         </DropdownMenuLabel>
         <DropdownMenuItem
@@ -195,7 +197,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
           </div>
           <div className="flex items-center gap-1.5">
             {zoomScale !== 1 && (
-              <span className="text-3xs font-mono text-muted-foreground font-medium">
+              <span className="text-mini font-mono text-muted-foreground font-medium">
                 {Math.round(zoomScale * 100)}%
               </span>
             )}
@@ -223,7 +225,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
             <span>استعادة الحجم الافتراضي</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-3xs font-mono text-muted-foreground font-medium">100%</span>
+            <span className="text-mini font-mono text-muted-foreground font-medium">100%</span>
             <FluentKbd keys="Ctrl+Shift+⌫" />
           </div>
         </DropdownMenuItem>
@@ -231,7 +233,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
         <DropdownMenuSeparator className="my-1.5" />
 
         {/* قسم 3: الألواح الجانبية */}
-        <DropdownMenuLabel className="text-3xs text-muted-foreground/70 font-semibold px-2.5 pt-1.5 pb-1 uppercase tracking-wider">
+        <DropdownMenuLabel className="text-mini text-muted-foreground font-semibold px-2.5 pt-1.5 pb-1">
           الألواح الجانبية
         </DropdownMenuLabel>
         <DropdownMenuItem
@@ -259,7 +261,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
         <DropdownMenuSeparator className="my-1.5" />
 
         {/* قسم 4: أدوات القياس والإرشاد */}
-        <DropdownMenuLabel className="text-3xs text-muted-foreground/70 font-semibold px-2.5 pt-1.5 pb-1 uppercase tracking-wider">
+        <DropdownMenuLabel className="text-mini text-muted-foreground font-semibold px-2.5 pt-1.5 pb-1">
           المساطر والخطوط الإرشادية
         </DropdownMenuLabel>
         <DropdownMenuItem
@@ -293,7 +295,7 @@ export const RailSettingsMenu = React.memo(function RailSettingsMenu({
               <Trash className="size-4 shrink-0 text-destructive" />
               <span>مسح جميع الخطوط</span>
             </div>
-            <span className="text-3xs px-1.5 py-0.5 rounded-full bg-destructive/15 text-destructive font-mono font-bold">
+            <span className="text-mini px-1.5 py-0.5 rounded-full bg-destructive/15 text-destructive font-mono font-bold">
               {userGuidesCount}
             </span>
           </DropdownMenuItem>

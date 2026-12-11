@@ -6,6 +6,8 @@ import { Spinner } from '@/components/ui/huge-icon';
 import { Key, ShieldCheck, DownloadSimple, ArrowSquareOut } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
+import { cn } from '@/lib/utils';
 import { toErrorMessage } from '@/lib/wails-error';
 
 import { AccountErrorAlert } from './account-error-alert';
@@ -81,7 +83,7 @@ export function LicenseTabContent({
           </div>
 
           {user.licenseKey && (
-            <div className="bg-background/80 border border-border/80 rounded-lg p-2 text-center text-xs flex items-center justify-between px-3">
+            <div className="bg-background/80 border border-border/80 rounded-md p-2 text-center text-xs flex items-center justify-between px-3">
               <div>
                 <span className="text-muted-foreground me-1 font-medium">مفتاح التفعيل:</span>
                 {/* 🛡️ عزل ثنائي الاتجاه: الشرطات في المفتاح اللاتيني كانت
@@ -96,7 +98,10 @@ export function LicenseTabContent({
                   navigator.clipboard.writeText(user.licenseKey || '');
                   toast.success('تم نسخ المفتاح');
                 }}
-                className="text-xs text-primary hover:underline font-bold cursor-pointer"
+                className={cn(
+                  'text-xs text-primary hover:underline font-bold cursor-pointer rounded-sm',
+                  FOCUS_RING,
+                )}
               >
                 نسخ
               </button>
@@ -124,18 +129,24 @@ export function LicenseTabContent({
                     toast.error('الصق المفتاح يدوياً');
                   }
                 }}
-                className="text-xs text-primary hover:underline font-bold cursor-pointer flex items-center gap-1"
+                className={cn(
+                  'text-xs text-primary hover:underline font-bold cursor-pointer flex items-center gap-1 rounded-sm',
+                  FOCUS_RING,
+                )}
               >
                 <span>لصق من الحافظة</span>
               </button>
             </div>
-            <div className="relative">
-              <Key className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+            <div className="relative" dir="ltr">
+              <Key
+                aria-hidden="true"
+                className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+              />
               <Input
                 id="license-key-input"
                 dir="ltr"
                 placeholder="GRIDO-PRO-XXXX-XXXX-XXXX"
-                className="pr-9 h-9 text-xs font-mono uppercase rounded-md tracking-wider text-start"
+                className="ps-9 h-9 text-xs font-mono uppercase rounded-md tracking-wider text-start"
                 required
                 value={licenseKey}
                 onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
@@ -179,7 +190,10 @@ export function LicenseTabContent({
               toast.error(toErrorMessage(e, 'فشل تصدير السجلات'));
             }
           }}
-          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer font-medium"
+          className={cn(
+            'flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer font-medium rounded-sm',
+            FOCUS_RING,
+          )}
         >
           <DownloadSimple className="w-3.5 h-3.5 shrink-0" weight="bold" />
           <span>السجلات</span>
@@ -198,7 +212,10 @@ export function LicenseTabContent({
               window.open(url, '_blank', 'noopener,noreferrer');
             }
           }}
-          className="flex items-center gap-1 text-xs text-primary hover:underline font-bold"
+          className={cn(
+            'flex items-center gap-1 text-xs text-primary hover:underline font-bold rounded-sm',
+            FOCUS_RING,
+          )}
         >
           <span>شراء ترخيص</span>
           <ArrowSquareOut className="w-3.5 h-3.5 shrink-0" weight="bold" />

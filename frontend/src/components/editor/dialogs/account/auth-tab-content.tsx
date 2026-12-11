@@ -4,6 +4,8 @@ import { EnvelopeSimple, Key, Lock, User } from '@/components/ui/icons';
 import { GoogleIcon } from '@/components/ui/image-icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
+import { cn } from '@/lib/utils';
 
 import { AccountErrorAlert } from './account-error-alert';
 
@@ -55,14 +57,17 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
         <Label htmlFor="recovery-email" className="text-xs font-bold text-foreground/90">
           البريد الإلكتروني
         </Label>
-        <div className="relative">
-          <EnvelopeSimple className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+        <div className="relative" dir="ltr">
+          <EnvelopeSimple
+            aria-hidden="true"
+            className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+          />
           <Input
             id="recovery-email"
             type="email"
             dir="ltr"
             placeholder="name@example.com"
-            className="pr-9 h-9 text-xs rounded-md"
+            className="ps-9 h-9 text-xs rounded-md"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -73,14 +78,17 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
         <Label htmlFor="recovery-otp" className="text-xs font-bold text-foreground/90">
           كود الاستعادة (OTP)
         </Label>
-        <div className="relative">
-          <Key className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+        <div className="relative" dir="ltr">
+          <Key
+            aria-hidden="true"
+            className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+          />
           <Input
             id="recovery-otp"
             type="text"
             placeholder="123456"
             maxLength={6}
-            className="pr-9 h-9 text-xs tracking-widest text-center font-mono rounded-md"
+            className="ps-9 h-9 text-xs tracking-widest text-center font-mono rounded-md"
             required
             value={recoveryOtp}
             onChange={(e) => setRecoveryOtp(e.target.value)}
@@ -101,12 +109,15 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
           </span>
         </div>
         <div className="relative">
-          <Lock className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+          <Lock
+            aria-hidden="true"
+            className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+          />
           <Input
             id="recovery-new-password"
             type="password"
             placeholder="••••••••"
-            className="pr-9 h-9 text-xs rounded-md"
+            className="ps-9 h-9 text-xs rounded-md"
             required
             minLength={8}
             value={newPassword}
@@ -135,7 +146,10 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
             setShowRecoveryOtp(false);
             setError(null);
           }}
-          className="text-xs text-muted-foreground hover:text-foreground font-medium cursor-pointer"
+          className={cn(
+            'text-xs text-muted-foreground hover:text-foreground font-medium cursor-pointer rounded-sm',
+            FOCUS_RING,
+          )}
         >
           عودة لتسجيل الدخول
         </button>
@@ -181,14 +195,17 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
             <Label htmlFor="verify-otp" className="text-xs font-bold text-foreground/90">
               كود التحقق (OTP)
             </Label>
-            <div className="relative">
-              <Key className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+            <div className="relative" dir="ltr">
+              <Key
+                aria-hidden="true"
+                className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+              />
               <Input
                 id="verify-otp"
                 type="text"
                 placeholder="123456"
                 maxLength={6}
-                className="pr-9 h-9 text-xs tracking-widest text-center font-mono rounded-md"
+                className="ps-9 h-9 text-xs tracking-widest text-center font-mono rounded-md"
                 required
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value)}
@@ -217,7 +234,10 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
                 type="button"
                 onClick={handleResendOTP}
                 disabled={resending || resendCooldown > 0}
-                className="text-primary hover:underline font-semibold disabled:opacity-50 disabled:no-underline cursor-pointer"
+                className={cn(
+                  'text-primary hover:underline font-semibold disabled:opacity-50 disabled:no-underline cursor-pointer rounded-sm',
+                  FOCUS_RING,
+                )}
               >
                 {resending ? (
                   <span className="flex items-center gap-1">
@@ -236,7 +256,10 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
                   setShowOtp(false);
                   setError(null);
                 }}
-                className="text-muted-foreground hover:text-foreground cursor-pointer font-medium"
+                className={cn(
+                  'text-muted-foreground hover:text-foreground cursor-pointer font-medium rounded-sm',
+                  FOCUS_RING,
+                )}
               >
                 تغيير البريد
               </button>
@@ -250,11 +273,14 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
                   الاسم الكامل
                 </Label>
                 <div className="relative">
-                  <User className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+                  <User
+                    aria-hidden="true"
+                    className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+                  />
                   <Input
                     id="register-name"
                     placeholder="الاسم"
-                    className="pr-9 h-9 text-xs rounded-md"
+                    className="ps-9 h-9 text-xs rounded-md"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -267,14 +293,17 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
               <Label htmlFor="auth-email" className="text-xs font-bold text-foreground/90">
                 البريد الإلكتروني
               </Label>
-              <div className="relative">
-                <EnvelopeSimple className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+              <div className="relative" dir="ltr">
+                <EnvelopeSimple
+                  aria-hidden="true"
+                  className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+                />
                 <Input
                   id="auth-email"
                   type="email"
                   dir="ltr"
                   placeholder="name@example.com"
-                  className="pr-9 h-9 text-xs rounded-md"
+                  className="ps-9 h-9 text-xs rounded-md"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -297,20 +326,26 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
                     type="button"
                     onClick={handleResetPassword}
                     disabled={loading}
-                    className="text-xs text-primary hover:underline font-semibold disabled:opacity-50 disabled:no-underline cursor-pointer"
+                    className={cn(
+                      'text-xs text-primary hover:underline font-semibold disabled:opacity-50 disabled:no-underline cursor-pointer rounded-sm',
+                      FOCUS_RING,
+                    )}
                   >
                     نسيت كلمة المرور؟
                   </button>
                 )}
               </div>
-              <div className="relative">
-                <Lock className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0" />
+              <div className="relative" dir="ltr">
+                <Lock
+                  aria-hidden="true"
+                  className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 shrink-0"
+                />
                 <Input
                   id="auth-password"
                   type="password"
                   dir="ltr"
                   placeholder="••••••••"
-                  className="pr-9 h-9 text-xs rounded-md"
+                  className="ps-9 h-9 text-xs rounded-md"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -345,7 +380,10 @@ export function AuthTabContent({ forms }: { forms: AuthFormsApi }) {
           <button
             type="button"
             onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
-            className="text-xs text-primary hover:underline font-bold cursor-pointer"
+            className={cn(
+              'text-xs text-primary hover:underline font-bold cursor-pointer rounded-sm',
+              FOCUS_RING,
+            )}
           >
             {authMode === 'login' ? 'إنشاء حساب' : 'لديك حساب؟ تسجيل الدخول'}
           </button>

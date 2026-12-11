@@ -501,7 +501,7 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
         {/* شبكة الإحداثيات والأبعاد */}
         <div className="grid grid-cols-2 gap-2 text-mini">
           <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-md px-2 h-8 shadow-xs focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background focus-within:border-primary transition-colors">
-            <span className="text-muted-foreground/60 font-mono font-bold select-none text-xs shrink-0">
+            <span className="text-muted-foreground font-mono font-bold select-none text-xs shrink-0">
               X:
             </span>
             <input
@@ -527,10 +527,13 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
               onBlur={() => finishCoordinate('x', false)}
               className="w-full bg-transparent border-0 p-0 text-xs font-mono focus:ring-0 focus:outline-hidden text-start text-foreground font-semibold"
             />
+            <span className="text-mini font-mono text-muted-foreground select-none shrink-0">
+              %
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-md px-2 h-8 shadow-xs focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background focus-within:border-primary transition-colors">
-            <span className="text-muted-foreground/60 font-mono font-bold select-none text-xs shrink-0">
+            <span className="text-muted-foreground font-mono font-bold select-none text-xs shrink-0">
               Y:
             </span>
             <input
@@ -556,10 +559,13 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
               onBlur={() => finishCoordinate('y', false)}
               className="w-full bg-transparent border-0 p-0 text-xs font-mono focus:ring-0 focus:outline-hidden text-start text-foreground font-semibold"
             />
+            <span className="text-mini font-mono text-muted-foreground select-none shrink-0">
+              %
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-md px-2 h-8 shadow-xs focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background focus-within:border-primary transition-colors">
-            <span className="text-muted-foreground/60 font-mono font-bold select-none text-xs shrink-0">
+            <span className="text-muted-foreground font-mono font-bold select-none text-xs shrink-0">
               W:
             </span>
             <input
@@ -573,6 +579,9 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
               onBlur={() => finishSizeGesture('width', false)}
               className="w-full bg-transparent border-0 p-0 text-xs font-mono focus:ring-0 focus:outline-hidden text-start text-foreground font-semibold"
             />
+            <span className="text-mini font-mono text-muted-foreground select-none shrink-0">
+              %
+            </span>
           </div>
 
           <div
@@ -582,7 +591,7 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
               element.type === 'text' && 'opacity-60',
             )}
           >
-            <span className="text-muted-foreground/60 font-mono font-bold select-none text-xs shrink-0">
+            <span className="text-muted-foreground font-mono font-bold select-none text-xs shrink-0">
               H:
             </span>
             <input
@@ -597,6 +606,9 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
               onBlur={() => finishSizeGesture('height', false)}
               className="w-full bg-transparent border-0 p-0 text-xs font-mono focus:ring-0 focus:outline-hidden text-start text-foreground font-semibold disabled:cursor-not-allowed"
             />
+            <span className="text-mini font-mono text-muted-foreground select-none shrink-0">
+              %
+            </span>
           </div>
         </div>
       </FluentSection>
@@ -605,6 +617,7 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
       <FluentSection title="التدوير والقلب" collapsible defaultOpen={true}>
         <FluentSliderField
           label="الزاوية"
+          defaultValue={0}
           value={(() => {
             const normRot = ((element.rotation % 360) + 360) % 360;
             return normRot === 180 && element.rotation > 0
@@ -645,6 +658,7 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
             size="icon"
             onClick={handleFlipX}
             aria-label="قلب أفقي"
+            aria-pressed={Boolean(element.flipX)}
             title="قلب أفقي"
             className={cn(
               'h-8 w-full rounded-md border-border/60 hover:border-primary/45 transition-colors cursor-pointer flex items-center justify-center focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
@@ -665,6 +679,7 @@ export const ElementArrangeTab = React.memo(function ElementArrangeTab({
             size="icon"
             onClick={handleFlipY}
             aria-label="قلب عمودي"
+            aria-pressed={Boolean(element.flipY)}
             title="قلب عمودي"
             className={cn(
               'h-8 w-full rounded-md border-border/60 hover:border-primary/45 transition-colors cursor-pointer flex items-center justify-center focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',

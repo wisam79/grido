@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogCloseButton,
@@ -21,6 +22,7 @@ import {
   Globe,
   Tag,
 } from '@/components/ui/icons';
+import { Progress } from '@/components/ui/progress';
 import { flushAutoSave } from '@/hooks/use-autosave';
 import { useEditorStore } from '@/lib/editor-store';
 import { createLogger } from '@/lib/logger';
@@ -225,18 +227,24 @@ export function UpdateNotifier() {
           <div className="flex items-center justify-between p-3 rounded-md bg-muted/40 dark:bg-muted/20 border border-border/70 fluent-specular">
             <div className="flex flex-col gap-0.5">
               <span className="text-micro text-muted-foreground font-semibold">الإصدار المثبت</span>
-              <span className="font-mono text-xs text-foreground/80 font-bold bg-background/90 px-2 py-0.5 rounded-md border border-border/50 inline-block w-fit">
+              <span
+                dir="ltr"
+                className="font-mono text-xs text-foreground/80 font-bold bg-background/90 px-2 py-0.5 rounded-md border border-border/50 inline-block w-fit"
+              >
                 {updateInfo.current_version || 'dev'}
               </span>
             </div>
 
             <div className="flex items-center justify-center w-7 h-7 rounded-full bg-accent-active border border-border/80 text-foreground shrink-0">
-              <ArrowLeft className="w-3.5 h-3.5" weight="bold" />
+              <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" weight="bold" />
             </div>
 
             <div className="flex flex-col items-end gap-0.5">
               <span className="text-micro text-muted-foreground font-bold">الإصدار الأحدث</span>
-              <span className="font-mono text-xs text-primary-foreground font-bold bg-primary-action px-2.5 py-0.5 rounded-md shadow-xs shadow-primary/30 flex items-center gap-1">
+              <span
+                dir="ltr"
+                className="font-mono text-xs text-primary-foreground font-bold bg-primary-action px-2.5 py-0.5 rounded-md shadow-xs shadow-primary/30 flex items-center gap-1"
+              >
                 <Sparkle className="w-3 h-3" weight="fill" aria-hidden="true" />
                 {updateInfo.latest_version}
               </span>
@@ -278,7 +286,11 @@ export function UpdateNotifier() {
 
           {/* 3. شريط تقدم التحميل التفاعلي */}
           {isDownloading && (
-            <div className="p-3.5 rounded-md bg-muted/40 border border-border/70 space-y-2.5 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-100 motion-reduce:transition-none">
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3.5 rounded-md bg-muted/40 border border-border/70 space-y-2.5 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-100 motion-reduce:transition-none"
+            >
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="text-foreground flex items-center gap-2">
                   <Spinner className="w-3.5 h-3.5 text-primary shrink-0" size={14} />
@@ -290,12 +302,14 @@ export function UpdateNotifier() {
                   {Math.round(progress)}%
                 </span>
               </div>
-              <div className="w-full bg-muted/70 rounded-full h-2 overflow-hidden relative">
-                <div
-                  className="bg-primary h-full transition-[width] duration-300 rounded-full"
-                  style={{ width: `${Math.max(progress, 4)}%` }}
-                />
-              </div>
+              <Progress
+                value={Math.round(progress)}
+                aria-label="تقدم تحميل التحديث"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progress)}
+                className="h-2"
+              />
               <p className="text-micro text-muted-foreground text-center">
                 سيُعاد تشغيل التطبيق تلقائياً
               </p>
@@ -315,59 +329,52 @@ export function UpdateNotifier() {
         </div>
 
         {/* 5. أزرار الإجراءات السفلية */}
-        <div className="flex items-center gap-2 pt-2 border-t border-border/60">
-          {!isDownloading ? (
-            <>
-              {!error ? (
+        {!isDownloading && (
+          <DialogFooter className="pt-3 border-t border-border/60 gap-2">
+            <Button
+              variant="outline"
+              onClick={() => handleOpenChange(false)}
+              className="h-8 px-4 text-xs font-semibold rounded-md hover:bg-muted/80 cursor-pointer"
+            >
+              إغلاق
+            </Button>
+            {!error ? (
+              <Button
+                onClick={handleStartUpdate}
+                className="h-8 px-4 text-xs font-bold gap-2 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm fluent-hover-lift cursor-pointer"
+              >
+                <DownloadSimple className="w-4 h-4" weight="bold" aria-hidden="true" />
+                تثبيت التحديث
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const url = 'https://grido.cloud-ip.cc';
+                    if (typeof BrowserOpenURL === 'function') {
+                      BrowserOpenURL(url);
+                    } else {
+                      // noopener/noreferrer: لا يُمنح الموقع المفتوح مرجع نافذة التطبيق
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    }
+                  }}
+                  className="h-8 px-3 text-xs font-semibold gap-1.5 rounded-md hover:bg-muted/80 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4" weight="bold" aria-hidden="true" />
+                  الموقع
+                </Button>
                 <Button
                   onClick={handleStartUpdate}
-                  className="flex-1 h-9 text-xs font-bold gap-2 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm fluent-hover-lift cursor-pointer"
+                  className="h-8 px-4 text-xs font-bold gap-1.5 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm cursor-pointer"
                 >
-                  <DownloadSimple className="w-4 h-4" weight="bold" aria-hidden="true" />
-                  تثبيت التحديث
+                  <ArrowsClockwise className="w-4 h-4" weight="bold" aria-hidden="true" />
+                  إعادة المحاولة
                 </Button>
-              ) : (
-                <>
-                  <Button
-                    onClick={handleStartUpdate}
-                    className="flex-1 h-9 text-xs font-bold gap-1.5 rounded-md bg-primary-action text-primary-foreground hover:bg-primary-action-hover shadow-sm cursor-pointer"
-                  >
-                    <ArrowsClockwise className="w-4 h-4" weight="bold" aria-hidden="true" />
-                    إعادة المحاولة
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const url = 'https://grido.cloud-ip.cc';
-                      if (typeof BrowserOpenURL === 'function') {
-                        BrowserOpenURL(url);
-                      } else {
-                        // noopener/noreferrer: لا يُمنح الموقع المفتوح مرجع نافذة التطبيق
-                        window.open(url, '_blank', 'noopener,noreferrer');
-                      }
-                    }}
-                    className="h-9 px-3 text-xs font-semibold gap-1.5 rounded-md hover:bg-muted/80 cursor-pointer"
-                  >
-                    <Globe className="w-4 h-4" weight="bold" aria-hidden="true" />
-                    الموقع
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => handleOpenChange(false)}
-                className="h-9 px-4 text-xs font-semibold rounded-md hover:bg-muted/80 cursor-pointer"
-              >
-                إغلاق
-              </Button>
-            </>
-          ) : (
-            <div className="flex items-center justify-center w-full py-1 text-xs text-muted-foreground gap-2 font-medium">
-              <Spinner className="w-4 h-4 text-primary" size={16} />
-              <span>{progress >= 100 ? 'جاري تطبيق التحديث ...' : 'جاري تحميل التحديث ...'}</span>
-            </div>
-          )}
-        </div>
+              </>
+            )}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

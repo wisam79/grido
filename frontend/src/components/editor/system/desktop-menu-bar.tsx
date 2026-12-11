@@ -292,7 +292,8 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Image className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">إدراج صورة</span>
+          <span className="font-medium flex-1">إدراج صورة</span>
+          <span className="text-mini font-mono text-muted-foreground ms-auto">Ctrl+O</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -302,7 +303,8 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Images className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">إدراج دفعة</span>
+          <span className="font-medium flex-1">إدراج دفعة</span>
+          <span className="text-mini font-mono text-muted-foreground ms-auto">Ctrl+Shift+O</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -335,6 +337,9 @@ export function DesktopMenuBar() {
             <FloppyDisk className="w-4 h-4 text-muted-foreground" weight="duotone" />
             <span className="font-medium">حفظ المشروع</span>
           </div>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+S
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -354,7 +359,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Export className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تصدير</span>
+          <span className="font-medium flex-1">تصدير</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+E
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -362,7 +370,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Printer className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">طباعة</span>
+          <span className="font-medium flex-1">طباعة</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+P
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuSeparator />
@@ -389,7 +400,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <ArrowUUpLeft className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تراجع</span>
+          <span className="font-medium flex-1">تراجع</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+Z
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -398,7 +412,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <ArrowUUpRight className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">إعادة</span>
+          <span className="font-medium flex-1">إعادة</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+Y
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuSeparator />
@@ -434,7 +451,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Copy className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تكرار</span>
+          <span className="font-medium flex-1">تكرار</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+D
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -474,7 +494,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer rounded-md py-1.5"
         >
           <Trash className="w-4 h-4" />
-          <span className="font-medium">حذف</span>
+          <span className="font-medium flex-1">حذف</span>
+          <span aria-hidden="true" className="text-mini font-mono text-destructive ms-auto">
+            Del
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuSeparator />
@@ -493,7 +516,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <SelectionAll className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تحديد الكل</span>
+          <span className="font-medium flex-1">تحديد الكل</span>
+          <span aria-hidden="true" className="text-mini font-mono text-muted-foreground ms-auto">
+            Ctrl+A
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -512,8 +538,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <MagnifyingGlass className="w-4 h-4 text-muted-foreground" weight="duotone" />
-          <span className="font-medium">لوحة الأدوات</span>
-          <span className="ms-auto text-micro font-mono text-muted-foreground/70">Ctrl+K</span>
+          <span className="font-medium flex-1">لوحة الأدوات</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl+K
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuSeparator />
@@ -523,7 +551,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <MagnifyingGlassPlus className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تكبير</span>
+          <span className="font-medium flex-1">تكبير</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl++
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -531,30 +562,38 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <MagnifyingGlassMinus className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">تصغير</span>
+          <span className="font-medium flex-1">تصغير</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl+-
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
           onClick={resetZoomStore}
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
-          <span className="font-medium">إعادة الملاءمة إلى 100%</span>
+          <span className="font-medium flex-1">إعادة الملاءمة إلى 100%</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl+1
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
           onClick={fitZoomStore}
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
-          <span className="font-medium">ملاءمة الكل</span>
-          <span className="ms-auto text-micro font-mono text-muted-foreground/70">Ctrl+0</span>
+          <span className="font-medium flex-1">ملاءمة الكل</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl+0
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
           onClick={fitWidthZoomStore}
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
-          <span className="font-medium">ملاءمة العرض</span>
-          <span className="ms-auto text-micro font-mono text-muted-foreground/70">
+          <span className="font-medium flex-1">ملاءمة العرض</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
             Ctrl+Shift+0
           </span>
         </DropdownMenuItem>
@@ -612,7 +651,10 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <SidebarSimple className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">القوالب</span>
+          <span className="font-medium flex-1">القوالب</span>
+          <span aria-hidden="true" className="ms-auto text-mini font-mono text-muted-foreground">
+            Ctrl+B
+          </span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -620,7 +662,8 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <SlidersHorizontal className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">الخصائص</span>
+          <span className="font-medium flex-1">الخصائص</span>
+          <span className="ms-auto text-mini font-mono text-muted-foreground">Ctrl+Shift+B</span>
         </DropdownMenuItem>
       </MenuBarDropdown>
 
@@ -721,7 +764,8 @@ export function DesktopMenuBar() {
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
           <Question className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium">الاختصارات</span>
+          <span className="font-medium flex-1">الاختصارات</span>
+          <span className="ms-auto text-mini font-mono text-muted-foreground">Ctrl+/</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -743,7 +787,7 @@ export function DesktopMenuBar() {
       >
         <AlertDialogContent
           dir="rtl"
-          className="font-cairo rounded-lg border border-border bg-popover/95 backdrop-blur-xl shadow-fluent-16 p-6 max-w-md"
+          className="font-cairo border border-border bg-popover/95 backdrop-blur-xl shadow-fluent-16 p-6 max-w-md"
         >
           <AlertDialogHeader>
             <AlertDialogTitle className="text-start text-base font-bold flex items-center gap-2">

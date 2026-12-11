@@ -412,7 +412,7 @@ const CustomCollageCard = React.memo(function CustomCollageCard({
             savedTemplates={savedTemplates}
             savedTemplatesStatus={savedTemplatesStatus}
             onRetryLoad={onRetryLoad}
-            onCustomizeClick={() => setFreeformDialogOpen(true)}
+            onCustomizeClick={() => handleTabChange('custom')}
             onDeleteTemplate={onDeleteTemplate}
             onImportClick={() => fileInputRef?.current?.click()}
             onExportAllClick={handleExportAllSaved}

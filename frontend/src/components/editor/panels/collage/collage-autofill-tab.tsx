@@ -350,7 +350,7 @@ export function CollageAutofillTab() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="h-6 w-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              className="coarse-touch-target h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               onClick={() => setAutofillImages([])}
               title="إفراغ قائمة الصور"
               aria-label="إفراغ قائمة الصور"
@@ -427,7 +427,7 @@ export function CollageAutofillTab() {
               dir="ltr"
               role="list"
               aria-label="ترتيب صور التوزيع"
-              className="grid max-h-60 grid-cols-4 gap-1.5 overflow-y-auto rounded-lg border border-border/70 bg-muted p-1.5"
+              className="grid max-h-60 grid-cols-4 gap-1.5 overflow-y-auto rounded-md border border-border/70 bg-muted p-1.5"
             >
               {visibleImages.map((src, index) => {
                 const isUnused = usedPoolCount > 0 && index >= usedPoolCount;
@@ -506,7 +506,7 @@ export function CollageAutofillTab() {
                           image.src = src;
                         }}
                       />
-                      <span className="absolute left-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-sm border border-border/70 bg-background/90 px-1 font-mono text-2xs font-bold tabular-nums text-foreground shadow-2xs backdrop-blur-xs">
+                      <span className="absolute start-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-sm border border-border/70 bg-background/90 px-1 font-mono text-2xs font-bold tabular-nums text-foreground shadow-2xs backdrop-blur-xs">
                         {sourceNumber}
                       </span>
                     </button>
@@ -515,7 +515,7 @@ export function CollageAutofillTab() {
                       onClick={() => removeImage(index)}
                       title={`حذف صورة ${sourceNumber}`}
                       aria-label={`حذف صورة ${sourceNumber}`}
-                      className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-sm border border-border/70 bg-background/90 text-muted-foreground opacity-0 backdrop-blur-xs transition-all group-hover:opacity-100 group-focus-within:opacity-100 hover:border-destructive hover:bg-destructive hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+                      className="coarse-touch-target absolute end-1 top-1 flex h-7 w-7 items-center justify-center rounded-sm border border-border/70 bg-background/90 text-muted-foreground opacity-0 backdrop-blur-xs transition-all group-hover:opacity-100 group-focus-within:opacity-100 hover:border-destructive-action hover:bg-destructive-action hover:text-destructive-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
                     >
                       <X className="w-3 h-3" weight="bold" />
                     </button>
@@ -530,7 +530,7 @@ export function CollageAutofillTab() {
             </div>
 
             <div className="flex items-center justify-between gap-2 px-0.5">
-              <span className="text-micro text-muted-foreground leading-tight">
+              <span className="text-mini text-muted-foreground leading-tight">
                 {shuffle
                   ? 'الترتيب من الخلط — أوقف «خلط عشوائي» لإعادة الترتيب'
                   : 'اسحب لإعادة الترتيب · Alt+الأسهم للنقل · Delete للحذف'}
@@ -601,7 +601,7 @@ export function CollageAutofillTab() {
               }
             />
 
-            <div className="divide-y divide-border/40 rounded-lg border border-border/60 bg-muted/60 px-2.5 py-0.5">
+            <div className="divide-y divide-border/40 rounded-md border border-border/60 bg-muted/60 px-2.5 py-0.5">
               <FluentSettingRow
                 className="py-1.5"
                 label="تكرار عند النقص"
@@ -654,7 +654,7 @@ export function CollageAutofillTab() {
             <div className="space-y-2">
               <div
                 className={cn(
-                  'rounded-lg border border-border/70 bg-muted p-2',
+                  'rounded-md border border-border/70 bg-muted p-2',
                   slots.length > 24 && 'max-h-44 overflow-y-auto',
                 )}
               >
@@ -672,7 +672,7 @@ export function CollageAutofillTab() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5 text-mini text-muted-foreground">
                 {fillCount > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-sm border border-border/50 bg-muted/70 px-1.5 py-0.5">
                     <span aria-hidden="true" className="font-mono font-bold text-primary">
@@ -740,6 +740,7 @@ export function CollageAutofillTab() {
                           <AlertDialogFooter>
                             <AlertDialogCancel>تراجع</AlertDialogCancel>
                             <AlertDialogAction
+                              className="bg-destructive-action hover:bg-destructive-action-hover text-destructive-foreground"
                               onClick={() => {
                                 clearSlots();
                               }}
@@ -754,7 +755,7 @@ export function CollageAutofillTab() {
                 </div>
 
                 {applyHint && (
-                  <p className="rounded-md border border-warning/25 bg-warning/10 px-2 py-1 text-micro text-warning leading-tight">
+                  <p className="rounded-md border border-warning/25 bg-warning/10 px-2 py-1 text-mini text-warning leading-tight">
                     {applyHint}
                   </p>
                 )}
@@ -789,7 +790,7 @@ export function CollageAutofillTab() {
 /** تحذير صريح قبل التطبيق بدل إسقاط صور أو استبدال خانات بصمت */
 function preserveHint(skippedCount: number, overwriteCount: number): string | null {
   if (skippedCount > 0) {
-    return `ستبقى ${slotCountLabel(skippedCount)} بلا صورة — فعّل «تكرار الصور» أو أضف صوراً`;
+    return `ستبقى ${slotCountLabel(skippedCount)} بلا صورة — فعّل «تكرار عند النقص» أو أضف صوراً`;
   }
   if (overwriteCount > 0) {
     return `سيُستبدل محتوى الخانات الممتلئة (${overwriteCount}) — يمكن التراجع بـ Ctrl+Z`;

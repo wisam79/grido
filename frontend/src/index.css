@@ -649,6 +649,10 @@
       animation: none !important;
       opacity: 0.7;
     }
+
+    .fluent-hover-lift:hover {
+      transform: none !important;
+    }
   }
 }
 

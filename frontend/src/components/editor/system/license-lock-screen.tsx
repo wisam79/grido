@@ -7,7 +7,10 @@ import { WindowResizeHandles } from '@/components/editor/system/window-resize-ha
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/huge-icon';
 import { LockSimple, Key, Moon, Sun } from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
+import { cn } from '@/lib/utils';
 // مسارات مباشرة بدل البرميل: كان هذا الملف (المُحمَّل مع App) يسحب كل الحوارات
 // واللوحات إلى الحزمة الرئيسية عبر @/components/editor.
 
@@ -76,7 +79,7 @@ export function LicenseLockScreen({
           onMaximize();
         }}
       >
-        <div className="flex items-center justify-between px-4 py-1.5 relative">
+        <div className="flex items-center justify-between ps-4 pe-0 h-9 relative">
           <div className="flex items-center gap-2">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
@@ -89,7 +92,7 @@ export function LicenseLockScreen({
           </div>
 
           <div
-            className="flex items-center gap-2 title-bar-controls"
+            className="flex items-center gap-2 h-full title-bar-controls"
             onDoubleClick={(e) => e.stopPropagation()}
           >
             <Tooltip>
@@ -131,7 +134,7 @@ export function LicenseLockScreen({
       </header>
 
       {/* شاشة الترحيب للمستخدم الجديد أو انتهاء التجربة لمن انتهت مدته */}
-      <div className="flex-1 flex items-center justify-center bg-background/95 backdrop-blur-2xl text-start p-6">
+      <div className="flex-1 overflow-y-auto flex items-center justify-center bg-background/95 backdrop-blur-2xl text-start p-6">
         <div className="w-full max-w-md bg-card border border-border/80 dark:border-white/10 p-8 rounded-xl shadow-fluent-16 space-y-6 text-center fluent-specular">
           {isExpiredUser ? (
             <>
@@ -184,14 +187,20 @@ export function LicenseLockScreen({
                           toast.error('الصق المفتاح يدوياً');
                         }
                       }}
-                      className="text-micro text-primary hover:underline font-medium cursor-pointer"
+                      className={cn(
+                        'text-micro text-primary hover:underline font-medium cursor-pointer rounded-sm',
+                        FOCUS_RING,
+                      )}
                     >
                       لصق من الحافظة
                     </button>
                   </div>
                   <div className="relative" dir="ltr">
-                    <Key className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground/60 w-4 h-4 pointer-events-none" />
-                    <input
+                    <Key
+                      aria-hidden="true"
+                      className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4 pointer-events-none"
+                    />
+                    <Input
                       id="license-key-input"
                       type="text"
                       dir="ltr"
@@ -199,7 +208,7 @@ export function LicenseLockScreen({
                       placeholder="GRIDO-PRO-XXXX-XXXX-XXXX"
                       value={lockKey}
                       onChange={(e) => setLockKey(e.target.value.toUpperCase())}
-                      className="w-full ps-9 pe-4 h-8 text-xs border border-border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-primary font-mono uppercase text-foreground"
+                      className="w-full ps-9 pe-4 h-8 text-xs font-mono uppercase rounded-md"
                     />
                   </div>
                 </div>

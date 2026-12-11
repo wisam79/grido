@@ -126,7 +126,7 @@ export function EffectTile({
       </span>
       <span
         className={cn(
-          'max-w-full truncate text-micro leading-none transition-colors duration-150',
+          'max-w-full truncate text-mini leading-none transition-colors duration-150',
           active ? 'font-bold text-foreground' : 'text-muted-foreground',
         )}
       >

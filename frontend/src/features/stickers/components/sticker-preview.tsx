@@ -8,6 +8,7 @@ import {
   ArrowUUpRight,
 } from '@/components/ui/icons';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+import { FOCUS_RING } from '@/lib/ui/ui-compliance';
 import { cn, sanitizeSvgMarkupCached } from '@/lib/utils';
 
 import { StickerInlineEditor } from './sticker-inline-editor';
@@ -340,9 +341,16 @@ export const StickerPreview = React.memo(function StickerPreview({
         {/* Interaction Hint (Icon-Driven with Tooltip) */}
         <Tooltip>
           <TooltipTrigger asChild>
-            <div className="absolute top-3 start-3 z-10 flex items-center justify-center w-7 h-7 bg-card/85 backdrop-blur-md rounded-full border border-border/30 text-primary cursor-help shadow-2xs">
-              <CursorClick className="w-3.5 h-3.5" weight="bold" />
-            </div>
+            <button
+              type="button"
+              aria-label="تعديل مباشر: انقر على نص أو لون داخل المعاينة للتعديل"
+              className={cn(
+                'absolute top-3 start-3 z-(--z-canvas-overlay) flex items-center justify-center w-7 h-7 bg-card/85 backdrop-blur-md rounded-full border border-border/30 text-primary cursor-help shadow-2xs',
+                FOCUS_RING,
+              )}
+            >
+              <CursorClick aria-hidden="true" className="w-3.5 h-3.5" weight="bold" />
+            </button>
           </TooltipTrigger>
           <TooltipContent side="bottom" className="text-xs font-cairo font-medium">
             تعديل مباشر
@@ -350,7 +358,7 @@ export const StickerPreview = React.memo(function StickerPreview({
         </Tooltip>
 
         {/* Physical Size Readout */}
-        <div className="absolute top-3 end-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-card/75 backdrop-blur-md border border-border/30 text-micro font-mono text-muted-foreground/90 select-none pointer-events-none">
+        <div className="absolute top-3 end-3 z-(--z-canvas-overlay) flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-card/75 backdrop-blur-md border border-border/30 text-micro font-mono text-muted-foreground select-none pointer-events-none">
           <span>
             {currentMm.width}×{currentMm.height} مم
           </span>
@@ -412,7 +420,7 @@ export const StickerPreview = React.memo(function StickerPreview({
         <div
           role="toolbar"
           aria-label="خلفية وتكبير"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 bg-card/90 backdrop-blur-md rounded-lg border border-border/50 shadow-fluent-8"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-(--z-canvas-overlay) flex items-center gap-1 p-1 bg-card/90 backdrop-blur-md rounded-lg border border-border/50 shadow-fluent-8"
         >
           {MOCKUP_OPTIONS.map((opt) => {
             const isActive = mockupBg === opt.id;
@@ -429,6 +437,7 @@ export const StickerPreview = React.memo(function StickerPreview({
                     aria-label={`خلفية: ${opt.label}`}
                     className={cn(
                       'w-7 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer',
+                      FOCUS_RING,
                       isActive
                         ? 'bg-background shadow-2xs border border-border/50 ring-1 ring-primary/40'
                         : 'hover:bg-muted/50',
@@ -514,11 +523,13 @@ export const StickerPreview = React.memo(function StickerPreview({
               e.stopPropagation();
               handleZoomReset();
             }}
+            aria-label="إعادة ضبط التكبير إلى 100%"
             className={cn(
               'h-7 px-1.5 text-micro font-semibold rounded-md cursor-pointer flex items-center justify-center transition-colors',
+              FOCUS_RING,
               zoomLevel !== 1
                 ? 'text-primary font-bold hover:bg-primary/10'
-                : 'text-muted-foreground/60',
+                : 'text-muted-foreground',
             )}
             title="إعادة ضبط"
           >

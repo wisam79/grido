@@ -45,8 +45,8 @@ export const FluentCapsuleButton = React.memo(function FluentCapsuleButton({
           aria-label={label}
           aria-pressed={isToggle ? active : undefined}
           className={cn(
-            'coarse-touch-target relative w-6 h-6 flex items-center justify-center rounded-sm transition-colors duration-150 cursor-pointer [&_svg]:w-3.5 [&_svg]:h-3.5',
-            'focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none',
+            'coarse-touch-target relative w-7 h-7 flex items-center justify-center rounded-sm transition-colors duration-150 cursor-pointer [&_svg]:w-3.5 [&_svg]:h-3.5',
+            'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
             'disabled:opacity-45 disabled:cursor-not-allowed',
             active
               ? 'bg-card text-primary dark:text-info border border-primary/35 dark:border-info/35 shadow-2xs hover:bg-accent'

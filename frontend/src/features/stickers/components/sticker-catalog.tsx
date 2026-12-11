@@ -487,7 +487,7 @@ export const StickerCatalog = React.memo(function StickerCatalog({
         <div className="mt-2.5 space-y-2">
           <div className="relative w-full">
             <MagnifyingGlass
-              className="absolute start-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground/70 pointer-events-none"
+              className="absolute start-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
               aria-hidden="true"
             />
             <Input
@@ -503,7 +503,7 @@ export const StickerCatalog = React.memo(function StickerCatalog({
               }}
               placeholder="بحث (/) ..."
               aria-label="بحث في الملصقات"
-              className="coarse-touch-target h-8 w-full ps-8 pe-12 text-control rounded-md bg-card/80 border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none text-foreground placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:appearance-none"
+              className="coarse-touch-target h-8 w-full ps-8 pe-12 text-control rounded-md bg-card/80 border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none text-foreground placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
             />
             {searchInput && (
               <button

@@ -1,3 +1,4 @@
+import { FluentKbd } from '@/components/ui/blocks/fluent-kbd';
 import { ImageSquare, ClipboardText, Stack } from '@/components/ui/icons';
 import { resolveImageAspectRatio } from '@/lib/canvas/image-dimensions';
 import { useEditorStore } from '@/lib/editor-store';
@@ -54,7 +55,8 @@ export function CanvasMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">إدراج صورة</span>
+          <span className="truncate flex-1">إدراج صورة</span>
+          <FluentKbd keys="Ctrl+O" className="ms-auto" />
         </button>
 
         <button
@@ -71,7 +73,10 @@ export function CanvasMenuSection({
             className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
             weight="regular"
           />
-          <span className="truncate">لصق {clipboardCount > 0 ? `(${clipboardCount})` : ''}</span>
+          <span className="truncate flex-1">
+            لصق {clipboardCount > 0 ? `(${clipboardCount})` : ''}
+          </span>
+          <FluentKbd keys="Ctrl+V" className="ms-auto" />
         </button>
 
         {canSelectAll && (
@@ -94,7 +99,8 @@ export function CanvasMenuSection({
               className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0"
               weight="regular"
             />
-            <span className="truncate">تحديد الكل</span>
+            <span className="truncate flex-1">تحديد الكل</span>
+            <FluentKbd keys="Ctrl+A" className="ms-auto" />
           </button>
         )}
       </div>

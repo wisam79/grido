@@ -223,7 +223,7 @@ export const StickerStudioDialog = React.memo(function StickerStudioDialog({
                   <DialogTitle className="text-sm font-bold text-foreground truncate">
                     الملصقات
                   </DialogTitle>
-                  <span className="text-mini font-mono font-bold px-2 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20">
+                  <span className="text-mini font-mono font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
                     {ALL_STICKER_TEMPLATES.length}
                   </span>
                   <DialogDescription className="sr-only">
@@ -304,9 +304,9 @@ export const StickerStudioDialog = React.memo(function StickerStudioDialog({
           </div>
         ) : (
           /* View 2: Focused 2-Column Customizer */
-          <div className="flex flex-row flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
+          <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
             {/* Right Side (RTL Start): Live Vector Preview */}
-            <div className="flex-1 min-w-[340px] h-full flex flex-col overflow-hidden border-e border-border/40">
+            <div className="flex-1 min-w-0 min-h-[240px] md:min-h-0 md:h-full flex flex-col overflow-hidden border-b md:border-b-0 md:border-e border-border/40">
               <StickerPreview
                 template={selectedTemplate}
                 params={previewParams}
@@ -322,7 +322,7 @@ export const StickerStudioDialog = React.memo(function StickerStudioDialog({
             </div>
 
             {/* Left Side (RTL End): Streamlined Inspector */}
-            <div className="w-[330px] xl:w-[350px] shrink-0 h-full flex flex-col overflow-hidden">
+            <div className="w-full md:w-[330px] xl:w-[350px] shrink-0 md:h-full flex flex-col overflow-hidden">
               <StickerProperties
                 key={`${editingElement?.id ?? 'new'}-${selectedTemplate.id}-${open}`}
                 template={selectedTemplate}
@@ -341,7 +341,7 @@ export const StickerStudioDialog = React.memo(function StickerStudioDialog({
         )}
 
         {/* ── Footer: Action Bar (Adapts to Active Stage) ── */}
-        <DialogFooter className="px-5 py-2.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
+        <DialogFooter className="px-5 py-2.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
           {view === 'gallery' ? (
             /* Gallery Footer */
             <div className="flex items-center gap-2 shrink-0 ms-auto">

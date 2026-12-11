@@ -5,11 +5,11 @@
 
 /** زر قياسي */
 export const menuItemClassName =
-  'group w-full text-start px-2 py-1.5 hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20 rounded-md flex items-center gap-2 transition-all duration-150 cursor-pointer outline-none text-xs font-semibold';
+  'group w-full text-start px-2 py-1.5 hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20 focus:bg-accent focus:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-md flex items-center gap-2 transition-all duration-150 cursor-pointer outline-none text-xs font-semibold';
 
 /** زر تدميري (حذف/تفريغ) */
 export const menuItemDangerClassName =
-  'group w-full text-start px-2 py-1.5 hover:bg-destructive/10 text-destructive rounded-md flex items-center gap-2 transition-all duration-150 cursor-pointer outline-none text-xs font-semibold';
+  'group w-full text-start px-2 py-1.5 hover:bg-destructive/10 focus:bg-destructive/10 text-destructive focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-destructive rounded-md flex items-center gap-2 transition-all duration-150 cursor-pointer outline-none text-xs font-semibold';
 
 /** زر مع حالة انتظار (AI) */
 export const menuItemSpinnerClassName =

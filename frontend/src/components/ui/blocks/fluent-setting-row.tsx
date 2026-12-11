@@ -33,10 +33,10 @@ export const FluentSettingRow = React.memo(
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="inline-flex items-center justify-center p-1 -m-1 text-muted-foreground/70 hover:text-foreground cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="coarse-touch-target inline-flex items-center justify-center p-1.5 -m-1 text-muted-foreground hover:text-foreground cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                       aria-label={typeof label === 'string' ? `شرح: ${label}` : 'شرح الإعداد'}
                     >
-                      <Question className="size-3.5 shrink-0" weight="bold" />
+                      <Question aria-hidden="true" className="size-3.5 shrink-0" weight="bold" />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="top" className="text-control font-cairo">
@@ -70,10 +70,10 @@ export const FluentSettingRow = React.memo(
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="text-muted-foreground/70 hover:text-foreground cursor-pointer inline-flex items-center justify-center p-1 -m-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="coarse-touch-target text-muted-foreground hover:text-foreground cursor-pointer inline-flex items-center justify-center p-1.5 -m-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                       aria-label={typeof label === 'string' ? `شرح: ${label}` : 'شرح الإعداد'}
                     >
-                      <Question className="size-3.5 shrink-0" weight="bold" />
+                      <Question aria-hidden="true" className="size-3.5 shrink-0" weight="bold" />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="top" className="text-control font-cairo">

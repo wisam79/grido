@@ -471,11 +471,11 @@ export function BatchInsertDialog({
             فيدفع الفوتر خارج overflow-hidden — الجسم يتقلص بدلاً من ذلك */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-0 overflow-hidden flex-1 min-h-0 max-h-[56vh]">
           {/* Images Queue List (7 Cols) */}
-          <div className="md:col-span-7 border-l border-border/40 p-4 overflow-y-auto custom-scrollbar flex flex-col gap-2.5 bg-background/50">
+          <div className="md:col-span-7 border-b md:border-b-0 md:border-e border-border/40 p-4 overflow-y-auto custom-scrollbar flex flex-col gap-2.5 bg-background/50">
             {images.length === 0 ? (
               <div className="flex flex-col items-center justify-center flex-1 py-12 px-4 text-center border-2 border-dashed border-border/50 rounded-md bg-muted/10">
-                <div className="p-4 rounded-md bg-muted/40 text-muted-foreground/60 mb-3">
-                  <Images className="w-8 h-8 shrink-0" weight="duotone" />
+                <div className="p-4 rounded-md bg-muted/40 text-muted-foreground mb-3">
+                  <Images aria-hidden="true" className="w-8 h-8 shrink-0" weight="duotone" />
                 </div>
                 <h4 className="text-sm font-bold text-foreground">قائمة الصور فارغة</h4>
                 <p className="text-xs text-muted-foreground mt-1 max-w-xs leading-relaxed">
@@ -507,7 +507,7 @@ export function BatchInsertDialog({
                     className="flex items-center gap-2.5 p-2 rounded-md bg-card border border-border/60 shadow-xs hover:border-border transition-colors"
                   >
                     {/* Thumbnail */}
-                    <div className="w-14 h-14 rounded-lg overflow-hidden bg-muted shrink-0 border border-border/40 relative flex items-center justify-center">
+                    <div className="w-14 h-14 rounded-md overflow-hidden bg-muted shrink-0 border border-border/40 relative flex items-center justify-center">
                       <img
                         src={getThumbnailSrc(img.src, 128)}
                         alt={`صورة ${idx + 1}`}
@@ -712,7 +712,7 @@ export function BatchInsertDialog({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="px-6 py-3.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex items-center justify-between sm:justify-between gap-3 shrink-0">
+        <DialogFooter className="px-6 py-3.5 border-t border-border/40 bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between sm:justify-between gap-3 shrink-0">
           <div className="text-xs text-muted-foreground">
             {images.length > 0 ? (
               <span>

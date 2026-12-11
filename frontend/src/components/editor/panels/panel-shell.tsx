@@ -53,7 +53,7 @@ export const PanelShell = React.memo(function PanelShell({
   bodyClassName,
 }: PanelShellProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [canScroll, setCanScroll] = useState(false);
+  const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false });
   const [footerPortalHost, setFooterPortalHost] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -67,7 +67,13 @@ export const PanelShell = React.memo(function PanelShell({
     // ولا حدث scroll، وسيبقى التلاشي العلوى عالقاً بحالة التركيب الأولى.
     const contentEl = viewportEl?.firstElementChild as HTMLElement | null;
 
-    const update = () => setCanScroll(targetEl.scrollHeight > targetEl.clientHeight + 4);
+    const update = () => {
+      const top = targetEl.scrollTop > 4;
+      const bottom = targetEl.scrollTop + targetEl.clientHeight < targetEl.scrollHeight - 4;
+      setScrollEdge((prev) =>
+        prev.top === top && prev.bottom === bottom ? prev : { top, bottom },
+      );
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(targetEl);
@@ -137,12 +143,15 @@ export const PanelShell = React.memo(function PanelShell({
       {/* الجسم القابل للتمرير مع تلاشي علوي خفيف يدل على قابلية التمرير */}
       <PanelFooterPortalContext.Provider value={footer ? null : footerPortalHost}>
         <div ref={bodyRef} className="flex-1 min-h-0 relative panel-scroll-host">
-          {canScroll && (
-            <div className="absolute inset-x-0 top-0 h-2 pointer-events-none z-10 bg-gradient-to-b from-background/70 to-transparent panel-scroll-hint" />
+          {scrollEdge.top && (
+            <div className="absolute inset-x-0 top-0 h-2 pointer-events-none z-(--z-panel) bg-gradient-to-b from-background/70 to-transparent panel-scroll-hint" />
           )}
           <ScrollArea className="h-full">
             <div className={cn('px-3 py-3 space-y-4 font-cairo', bodyClassName)}>{children}</div>
           </ScrollArea>
+          {scrollEdge.bottom && (
+            <div className="absolute inset-x-0 bottom-0 h-2 pointer-events-none z-(--z-panel) bg-gradient-to-t from-background/70 to-transparent panel-scroll-hint" />
+          )}
         </div>
       </PanelFooterPortalContext.Provider>
 

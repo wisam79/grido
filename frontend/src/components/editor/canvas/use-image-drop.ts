@@ -101,6 +101,8 @@ function mayContainImageFiles(dataTransfer: DataTransfer | null | undefined): bo
 /** One receipt-time target for browser and native drops; async work never retargets it. */
 export function useImageDrop(innerRef: RefObject<HTMLDivElement | null>, enabled = true) {
   const [manualLoading, setIsLoading] = useState(false);
+  const [isDraggingOverCanvas, setIsDraggingOverCanvas] = useState(false);
+  const [dropTargetSlotId, setDropTargetSlotId] = useState<string | null>(null);
   const [busy, setBusy] = useState({ enabled, count: 0 });
   if (busy.enabled !== enabled) setBusy({ enabled, count: 0 });
   const pending = useRef(0);
@@ -113,6 +115,8 @@ export function useImageDrop(innerRef: RefObject<HTMLDivElement | null>, enabled
 
   const clearDropTargetHighlight = useCallback(() => {
     useCanvasInteraction.getState().setDropTargetShapeId(null);
+    setIsDraggingOverCanvas(false);
+    setDropTargetSlotId(null);
   }, []);
 
   const begin = useCallback(() => {
@@ -378,16 +382,21 @@ export function useImageDrop(innerRef: RefObject<HTMLDivElement | null>, enabled
         event.dataTransfer.dropEffect = enabled ? 'copy' : 'none';
       }
       const state = useEditorStore.getState();
-      if (
-        enabled &&
-        active.current &&
-        state.mode === 'single' &&
-        mayContainImageFiles(event.dataTransfer) &&
-        Number.isFinite(event.clientX) &&
-        Number.isFinite(event.clientY)
-      ) {
-        const { shape } = resolveDropTarget(state, event.clientX, event.clientY);
-        useCanvasInteraction.getState().setDropTargetShapeId(shape?.id ?? null);
+      if (enabled && active.current && mayContainImageFiles(event.dataTransfer)) {
+        setIsDraggingOverCanvas((prev) => (prev ? prev : true));
+        if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+          const { shape, slotId } = resolveDropTarget(state, event.clientX, event.clientY);
+          if (state.mode === 'single') {
+            useCanvasInteraction.getState().setDropTargetShapeId(shape?.id ?? null);
+            setDropTargetSlotId((prev) => (prev === null ? prev : null));
+          } else {
+            useCanvasInteraction.getState().setDropTargetShapeId(null);
+            setDropTargetSlotId((prev) => (prev === slotId ? prev : slotId));
+          }
+        } else {
+          useCanvasInteraction.getState().setDropTargetShapeId(null);
+          setDropTargetSlotId((prev) => (prev === null ? prev : null));
+        }
       } else {
         clearDropTargetHighlight();
       }
@@ -469,6 +478,8 @@ export function useImageDrop(innerRef: RefObject<HTMLDivElement | null>, enabled
 
   return {
     isLoading: enabled && (manualLoading || (busy.enabled && busy.count > 0)),
+    isDraggingOverCanvas: enabled && isDraggingOverCanvas,
+    dropTargetSlotId: enabled ? dropTargetSlotId : null,
     setIsLoading,
     handleDragOver,
     handleDragLeave,

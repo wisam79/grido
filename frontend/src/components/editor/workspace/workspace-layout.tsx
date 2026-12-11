@@ -90,6 +90,7 @@ export const WorkspaceLayout = React.memo(function WorkspaceLayout({
           <WorkspacePanelRail
             activeStudioTab={panelsHook.activeStudioTab}
             activeCollageTab={panelsHook.activeCollageTab}
+            isDrawerOpen={isLeftDrawerOpen}
             isZenMode={isZenMode}
             onSelectStudioTab={panelsHook.selectStudioTab}
             onSelectCollageTab={panelsHook.selectCollageTab}

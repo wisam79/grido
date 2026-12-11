@@ -250,6 +250,7 @@ export function ProjectsDialog({
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveTab(defaultTab);
+      setProjectName(useEditorStore.getState().projectName || '');
       setIsFetchingProjects(true);
       setProjectsError(null);
       const session = dialogSessionRef.current;
@@ -700,7 +701,7 @@ export function ProjectsDialog({
                     </Button>
                   </div>
                 ) : (
-                  <div className="max-h-[320px] overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                  <div className="max-h-[320px] overflow-y-auto space-y-2 pe-1 custom-scrollbar">
                     {filteredProjects.map((project) => {
                       const isPinned = pinnedProjects.includes(project.id);
                       return (
@@ -709,7 +710,7 @@ export function ProjectsDialog({
                           className="flex items-center justify-between rounded-md border border-border/60 bg-muted/20 hover:bg-accent/40 transition-colors duration-150 group relative overflow-hidden fluent-specular"
                         >
                           {isPinned && (
-                            <div className="absolute top-0 right-0 w-1.5 h-full bg-primary/80" />
+                            <div className="absolute top-0 start-0 w-1.5 h-full bg-primary/80" />
                           )}
                           <button
                             type="button"
@@ -718,7 +719,7 @@ export function ProjectsDialog({
                             className="min-w-0 flex-1 p-2.5 text-start cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
                             aria-label={`فتح المشروع ${project.name}`}
                           >
-                            <div className="space-y-1 pl-2 pr-1">
+                            <div className="space-y-1 ps-1 pe-2">
                               <h4 className="font-semibold text-xs text-foreground/90 group-hover:text-primary transition-colors flex items-center gap-1.5">
                                 {isPinned && (
                                   <PushPin
@@ -754,14 +755,14 @@ export function ProjectsDialog({
                               variant="ghost"
                               size="sm"
                               onClick={(e) => togglePin(e, project.id)}
-                              className="h-8 w-8 p-0 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10"
+                              className="coarse-touch-target h-8 w-8 p-0 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10"
                               title={isPinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}
                               aria-label={isPinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}
                             >
                               {isPinned ? (
-                                <PushPinSlash className="w-3.5 h-3.5 shrink-0" />
+                                <PushPinSlash aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                               ) : (
-                                <PushPin className="w-3.5 h-3.5 shrink-0" />
+                                <PushPin aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                               )}
                             </Button>
                             <Button
@@ -769,10 +770,10 @@ export function ProjectsDialog({
                               size="sm"
                               onClick={(e) => handleDelete(project.id, e)}
                               disabled={operation !== null}
-                              className="h-8 w-8 p-0 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                              aria-label="حذف"
+                              className="coarse-touch-target h-8 w-8 p-0 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                              aria-label={`حذف ${project.name}`}
                             >
-                              <Trash className="w-3.5 h-3.5 shrink-0" />
+                              <Trash aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                             </Button>
                           </div>
                         </div>

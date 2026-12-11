@@ -731,7 +731,7 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                           <div className="flex items-center justify-between w-full gap-2">
                             <span className="truncate">{p.name}</span>
                             {p.isDefault && (
-                              <span className="text-micro font-normal px-1 py-0.2 rounded bg-muted text-muted-foreground shrink-0">
+                              <span className="text-micro font-normal px-1 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
                                 افتراضية
                               </span>
                             )}
@@ -755,20 +755,24 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                   {isOpeningPrefs ? (
                     <Spinner className="w-3.5 h-3.5 text-muted-foreground" size={14} />
                   ) : (
-                    <Gear className="w-3.5 h-3.5 text-muted-foreground" weight="duotone" />
+                    <Gear
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 text-muted-foreground"
+                      weight="duotone"
+                    />
                   )}
                   <span>الخصائص</span>
                 </Button>
               </div>
 
               {matchedPaper && (
-                <div className="flex items-center gap-1.5 text-micro text-muted-foreground/80 px-0.5">
+                <div className="flex items-center gap-1.5 text-micro text-muted-foreground px-0.5">
                   <span className="font-semibold text-foreground/80">قالب الطابعة:</span>
                   <span className="truncate">{matchedPaper.name}</span>
                   {effectiveMarginMM === 0 && (
                     <span
                       className={cn(
-                        'px-1.5 py-0.2 rounded text-micro font-medium shrink-0',
+                        'px-1.5 py-0.5 rounded text-micro font-medium shrink-0',
                         matchedPaper.isBorderless
                           ? 'bg-success/10 text-success'
                           : 'bg-warning/10 text-warning',
@@ -1223,7 +1227,7 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                 role="alert"
                 className="flex items-center gap-2 px-4 py-2 border-b border-warning/20 bg-warning/10 text-warning text-xs"
               >
-                <WarningCircle className="size-4 shrink-0" />
+                <WarningCircle aria-hidden="true" className="size-4 shrink-0" />
                 المحتوى يتجاوز حدود الورقة؛ راجع المقاس أو الهوامش.
               </div>
             )}
@@ -1253,7 +1257,7 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                   {/* حدود الهامش الداخلي */}
                   <div
                     className={cn(
-                      'absolute border border-dashed pointer-events-none transition-colors z-30',
+                      'absolute border border-dashed pointer-events-none transition-colors z-(--z-canvas-guides)',
                       isOverflowing ? 'border-destructive' : 'border-print-margin-line',
                     )}
                     style={{
@@ -1373,12 +1377,12 @@ export function PrintDialog({ open, onOpenChange }: PrintDialogProps) {
                 </>
               ) : isCmykPrint ? (
                 <>
-                  <FloppyDisk className="w-3.5 h-3.5 shrink-0" weight="bold" />
+                  <FloppyDisk aria-hidden="true" className="w-3.5 h-3.5 shrink-0" weight="bold" />
                   <span>تصدير ملف المطبعة (TIFF)</span>
                 </>
               ) : (
                 <>
-                  <Printer className="w-3.5 h-3.5 shrink-0" weight="bold" />
+                  <Printer aria-hidden="true" className="w-3.5 h-3.5 shrink-0" weight="bold" />
                   <span>طباعة الورقة</span>
                 </>
               )}

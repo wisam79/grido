@@ -47,8 +47,9 @@ export const DocumentListItem = React.memo(function DocumentListItem({
           disabled={disabled}
           onClick={() => onToggleCheck(doc.id)}
           aria-pressed={isSelected}
+          aria-label={isSelected ? `إلغاء تضمين ${doc.label}` : `تضمين ${doc.label}`}
           className={cn(
-            'w-7 h-7 rounded flex items-center justify-center border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'coarse-touch-target w-7 h-7 rounded flex items-center justify-center border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             isSelected
               ? 'bg-success border-success text-success-foreground shadow-2xs'
               : 'border-muted-foreground/40 bg-background/60 hover:border-success',
@@ -73,7 +74,7 @@ export const DocumentListItem = React.memo(function DocumentListItem({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        <span dir="ltr" className="text-micro opacity-75 font-mono">
+        <span dir="ltr" className="text-micro text-muted-foreground font-mono">
           {Math.round(doc.confidence * 100)}%
         </span>
 

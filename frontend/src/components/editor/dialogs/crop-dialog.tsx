@@ -15,11 +15,11 @@ import {
   DialogFooter,
   DialogCloseButton,
 } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/huge-icon';
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
   ArrowsLeftRight,
-  CircleNotch,
   FlipHorizontal,
   FlipVertical,
   GridFour,
@@ -761,7 +761,7 @@ export function CropDialog({
                       size="sm"
                       aria-pressed={isSelected}
                       className={cn(
-                        'h-7.5 w-full rounded-md text-xs font-semibold justify-between px-2.5 cursor-pointer transition-colors border-border/70',
+                        'h-8 w-full rounded-md text-xs font-semibold justify-between px-2.5 cursor-pointer transition-colors border-border/70',
                         isSelected
                           ? 'bg-primary-action hover:bg-primary-action-hover text-primary-foreground border-transparent shadow-2xs'
                           : 'hover:bg-accent/60 text-foreground/85',
@@ -800,7 +800,7 @@ export function CropDialog({
                   disabled={!canSwapOrientation}
                   onClick={handleSwapOrientation}
                   title="تبديل الطول والعرض"
-                  className="h-6 px-1.5 text-micro font-semibold text-primary hover:bg-primary/10 gap-1 rounded-sm cursor-pointer disabled:opacity-40"
+                  className="coarse-touch-target h-7 px-2 text-micro font-semibold text-primary hover:bg-primary/10 gap-1 rounded-md cursor-pointer disabled:opacity-40"
                 >
                   <ArrowsLeftRight className="w-3 h-3 shrink-0" />
                   <span>عكس الاتجاه</span>
@@ -925,7 +925,7 @@ export function CropDialog({
               disabled={isSaving}
               className="rounded-md h-8 px-5 text-xs font-semibold gap-1.5 cursor-pointer bg-primary-action hover:bg-primary-action-hover text-primary-foreground shadow-xs transition-colors"
             >
-              {isSaving && <CircleNotch className="w-3.5 h-3.5 animate-spin" />}
+              {isSaving && <Spinner className="w-3.5 h-3.5" size={14} />}
               <span>{isSaving ? 'جاري الحفظ...' : 'تطبيق القص'}</span>
             </Button>
           </div>

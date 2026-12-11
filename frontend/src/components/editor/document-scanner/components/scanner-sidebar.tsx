@@ -84,7 +84,7 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
   const isMultiActive = detectionMode === 'multi' || detectedDocs.length > 1;
 
   return (
-    <div className="w-full md:w-72 flex flex-col gap-3 shrink-0 bg-card/60 dark:bg-card/40 p-3 rounded-md border border-border/60 overflow-y-auto h-full min-h-0 fluent-specular select-none custom-scrollbar">
+    <div className="w-full md:w-72 flex flex-col gap-3 shrink-0 bg-card/60 dark:bg-card/40 p-3 rounded-md border border-border/60 overflow-y-auto h-auto md:h-full max-h-[40vh] md:max-h-none min-h-0 fluent-specular select-none custom-scrollbar">
       {/* 🔹 1. محدد نمط المسح (المسح المفرد الافتراضي vs المسح المتعدد الثانوي) */}
       <div className="space-y-2 bg-muted/40 dark:bg-muted/20 p-2.5 rounded-md border border-border/50">
         <div className="flex items-center justify-between">
@@ -205,7 +205,7 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-5 px-1.5 text-micro font-bold text-success hover:bg-success/20 cursor-pointer"
+                  className="coarse-touch-target h-7 px-2 text-micro font-bold text-success hover:bg-success/20 cursor-pointer"
                   onClick={onSelectAllDocs}
                   disabled={isDetecting}
                 >
@@ -218,7 +218,7 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-5 px-1.5 text-micro font-bold text-success hover:bg-success/20 cursor-pointer flex items-center gap-0.5"
+                      className="coarse-touch-target h-7 px-2 text-micro font-bold text-success hover:bg-success/20 cursor-pointer flex items-center gap-0.5"
                       onClick={onAddDocument}
                       disabled={isDetecting}
                     >
@@ -233,7 +233,7 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
           </div>
 
           {detectedDocs.length > 0 && (
-            <div className="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5 custom-scrollbar">
+            <div className="flex flex-col gap-1 max-h-36 overflow-y-auto pe-0.5 custom-scrollbar">
               {detectedDocs.map((doc, idx) => (
                 <DocumentListItem
                   key={doc.id}
@@ -272,10 +272,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'original' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'original'}
                 className={cn(
                   'h-8 rounded-md text-xs font-semibold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'original'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -297,10 +298,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'magic' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'magic'}
                 className={cn(
                   'h-8 rounded-md text-xs font-bold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'magic'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -322,10 +324,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'grayscale' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'grayscale'}
                 className={cn(
                   'h-8 rounded-md text-xs font-semibold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'grayscale'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -347,10 +350,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'bw' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'bw'}
                 className={cn(
                   'h-8 rounded-md text-xs font-semibold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'bw'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -372,10 +376,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'sharpen' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'sharpen'}
                 className={cn(
                   'h-8 rounded-md text-xs font-semibold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'sharpen'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -397,10 +402,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
               <Button
                 variant={filterMode === 'deyellow' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={filterMode === 'deyellow'}
                 className={cn(
                   'h-8 rounded-md text-xs font-semibold justify-start px-2.5 gap-2 cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
                   filterMode === 'deyellow'
-                    ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                    ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                     : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
                 )}
                 disabled={isDetecting}
@@ -409,7 +415,7 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
                 <Drop
                   size={14}
                   weight={filterMode === 'deyellow' ? 'fill' : 'duotone'}
-                  className="shrink-0 text-orange-500"
+                  className="shrink-0 text-warning"
                 />
                 <span>إزالة الاصفرار</span>
               </Button>
@@ -436,10 +442,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
           <Button
             variant={aspectType === 'free' ? 'default' : 'outline'}
             size="sm"
+            aria-pressed={aspectType === 'free'}
             className={cn(
               'h-8 rounded-md text-xs font-bold cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
               aspectType === 'free'
-                ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                 : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
             )}
             disabled={isDetecting}
@@ -451,10 +458,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
           <Button
             variant={aspectType === 'a4_p' ? 'default' : 'outline'}
             size="sm"
+            aria-pressed={aspectType === 'a4_p'}
             className={cn(
               'h-8 rounded-md text-xs font-semibold cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
               aspectType === 'a4_p'
-                ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                 : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
             )}
             disabled={isDetecting}
@@ -466,10 +474,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
           <Button
             variant={aspectType === 'a4_l' ? 'default' : 'outline'}
             size="sm"
+            aria-pressed={aspectType === 'a4_l'}
             className={cn(
               'h-8 rounded-md text-xs font-semibold cursor-pointer transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
               aspectType === 'a4_l'
-                ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                 : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
             )}
             disabled={isDetecting}
@@ -481,10 +490,11 @@ export const ScannerSidebar = React.memo(function ScannerSidebar({
           <Button
             variant={aspectType === 'id_card' ? 'default' : 'outline'}
             size="sm"
+            aria-pressed={aspectType === 'id_card'}
             className={cn(
               'h-8 rounded-md text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5 transition-colors border-border/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
               aspectType === 'id_card'
-                ? 'bg-card dark:bg-zinc-800 text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
+                ? 'bg-card text-foreground border-border/90 dark:border-white/20 shadow-xs font-bold ring-1 ring-border/40'
                 : 'hover:bg-muted/60 text-muted-foreground hover:text-foreground bg-transparent border-transparent',
             )}
             disabled={isDetecting}
