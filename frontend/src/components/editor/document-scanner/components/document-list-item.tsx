@@ -47,7 +47,7 @@ export const DocumentListItem = React.memo(function DocumentListItem({
           disabled={disabled}
           onClick={() => onToggleCheck(doc.id)}
           aria-pressed={isSelected}
-          aria-label={isSelected ? `إلغاء تضمين ${doc.label}` : `تضمين ${doc.label}`}
+          aria-label={isSelected ? 'إلغاء التضمين' : 'تضمين في الإدراج'}
           className={cn(
             'coarse-touch-target w-7 h-7 rounded flex items-center justify-center border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             isSelected

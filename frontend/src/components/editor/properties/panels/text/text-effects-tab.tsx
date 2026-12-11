@@ -227,17 +227,15 @@ export function TextEffectsTab({ element, onUpdate }: TextTabProps) {
                 }
                 onCommit={pushHistory}
               />
-              {(element.textBgBorderWidth ?? 0) > 0 && (
-                <ControlRow label="لون الإطار">
-                  <ColorField
-                    color={element.textBgBorderColor || '#000000'}
-                    onChange={(val) => update({ textBgBorderColor: val })}
-                    onCommit={pushHistory}
-                    swatchOnly
-                    ariaLabel="لون إطار الشارة"
-                  />
-                </ControlRow>
-              )}
+              <ControlRow label="لون الإطار">
+                <ColorField
+                  color={element.textBgBorderColor || '#000000'}
+                  onChange={(val) => update({ textBgBorderColor: val })}
+                  onCommit={pushHistory}
+                  swatchOnly
+                  ariaLabel="لون إطار الشارة"
+                />
+              </ControlRow>
               <FluentSliderField
                 label="حشوة أفقية"
                 value={element.textBgPaddingX ?? element.textBgPadding ?? 12}

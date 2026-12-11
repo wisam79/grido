@@ -9,8 +9,10 @@ related_files:
   - frontend/src/components/editor/canvas/use-image-drop.ts:375
   - frontend/src/components/editor/workspace/workspace-panel-rail.tsx:468
   - frontend/src/components/editor/properties/multi-selection-properties.tsx:450
+  - frontend/src/components/editor/properties/panels/text/text-effects-tab.tsx:230
   - frontend/src/components/editor/dialogs/account/license-tab-content.tsx:132
   - frontend/src/components/editor/dialogs/print-dialog.tsx:1256
+  - frontend/src/components/editor/document-scanner/components/document-list-item.tsx:50
   - frontend/src/components/editor/document-scanner/components/scanner-sidebar.tsx:278
   - frontend/src/components/editor/system/update-notifier.tsx:280
   - frontend/src/components/ui/blocks/fluent-slider-field.tsx:314
