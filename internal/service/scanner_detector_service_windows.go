@@ -122,6 +122,7 @@ type DetectCornersResult struct {
 func (s *ScannerDetectorService) DetectDocumentCorners(imageSrc string) (*DetectCornersResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer enterHeavyWork()()
 
 	if err := s.ensureInitializedLocked(); err != nil {
 		return nil, fmt.Errorf("scanner detector engine not available: %w", err)
@@ -144,15 +145,17 @@ func (s *ScannerDetectorService) DetectDocumentCorners(imageSrc string) (*Detect
 	// 2. Prepare NCHW float32 tensor normalized to [0.0, 1.0] (FastViT docaligner convention)
 	inSlice := s.inputTensor.GetData()
 	const planeSize = 256 * 256
+	pix := resizedImg.Pix
+	stride := resizedImg.Stride
 
 	for y := 0; y < 256; y++ {
 		rowOffset := y * 256
+		srcRow := y * stride
 		for x := 0; x < 256; x++ {
-			r, g, b, _ := resizedImg.At(x, y).RGBA()
-			// r, g, b are in [0, 0xffff]
-			inSlice[rowOffset+x] = float32(r>>8) / 255.0
-			inSlice[planeSize+rowOffset+x] = float32(g>>8) / 255.0
-			inSlice[planeSize*2+rowOffset+x] = float32(b>>8) / 255.0
+			off := srcRow + x*4
+			inSlice[rowOffset+x] = float32(pix[off]) / 255.0
+			inSlice[planeSize+rowOffset+x] = float32(pix[off+1]) / 255.0
+			inSlice[planeSize*2+rowOffset+x] = float32(pix[off+2]) / 255.0
 		}
 	}
 

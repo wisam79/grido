@@ -283,8 +283,18 @@ func CancelAllPrintJobs() error {
 
 var printMemoryBridge atomic.Pointer[MemoryService]
 
-// SetPrintMemoryBridge يربط خدمة الذاكرة بعلامات العمل الثقيل لمسار الطباعة.
+// SetPrintMemoryBridge يربط خدمة الذاكرة بعلامات العمل الثقيل لمسارات المعالجة الثقيلة.
 func SetPrintMemoryBridge(ms *MemoryService) { printMemoryBridge.Store(ms) }
+
+// enterHeavyWork يسجّل بدء عمل ثقيل في خدمة الذاكرة (إن ضُبطت) ويعيد دالة الإنهاء
+// الجاهزة للاستخدام مع defer، لمنع دورة GC/EmptyWorkingSet تلقائية وسط المعالجة.
+func enterHeavyWork() func() {
+	if ms := printMemoryBridge.Load(); ms != nil {
+		ms.MarkHeavyWorkStart()
+		return ms.MarkHeavyWorkEnd
+	}
+	return func() {}
+}
 
 func NewPrintService() *PrintService {
 	return &PrintService{}

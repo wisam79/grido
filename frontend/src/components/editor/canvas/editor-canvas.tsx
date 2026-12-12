@@ -1,12 +1,12 @@
-import React, { lazy, Suspense, useRef, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { lazy, useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { OpenFile, SaveImageFromBase64 } from '@bindings/grido/app';
 
 import { requestStickerReedit } from '@/components/editor/dialogs/sticker-reedit-bus';
-import { Button } from '@/components/ui/button';
+import { WorkspaceLazyDialog } from '@/components/editor/workspace/app-dialogs-host';
 import { Spinner } from '@/components/ui/huge-icon';
-import { Image as ImageIcon, SquaresFour, UploadSimple } from '@/components/ui/icons';
+import { UploadSimple } from '@/components/ui/icons';
 import { guideCenter, guideEdge } from '@/lib/canvas/canvas-colors';
 import { useCanvasInteraction } from '@/lib/canvas/canvas-interaction-store';
 import {
@@ -39,11 +39,13 @@ import { KonvaCanvas } from '../konva/konva-canvas';
 
 import type { ContextMenuPosition, ContextMenuTarget } from './context-menu';
 import type { SnapGuide } from '@/lib/canvas/snap-utils';
-import type { CanvasElement, ImageElement } from '@/lib/editor-store';
+import type { CanvasElement, CanvasSlot, ImageElement } from '@/lib/editor-store';
 import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 
 const logger = createLogger('editor-canvas');
+const EMPTY_ELEMENTS: CanvasElement[] = [];
+const EMPTY_SLOTS: CanvasSlot[] = [];
 
 const CropDialog = lazy(() =>
   import('../dialogs/crop-dialog').then((module) => ({ default: module.CropDialog })),
@@ -163,13 +165,11 @@ const CanvasDropHighlightOverlay = React.memo(function CanvasDropHighlightOverla
 
 export interface EditorCanvasProps {
   printMode?: boolean;
-  onOpenFile?: () => void;
-  onOpenTemplates?: () => void;
 }
 
 export const EditorCanvas = React.memo(
   React.forwardRef<HTMLDivElement, EditorCanvasProps>(function EditorCanvas(
-    { printMode = false, onOpenFile, onOpenTemplates },
+    { printMode = false },
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -232,23 +232,24 @@ export const EditorCanvas = React.memo(
       })),
     );
 
-    // 🛡️ تقسيم الاشتراكات: كل حقل في اشتراك مستقل حتى لا يُعاد رسم المكون
-    // بسبب تغيير حقل واحد (مثل canvasZoom عند الزوم) — يقرأ من الذاكرة مباشرة فيعيد
-    // الحسابات فقط، ولا يُلوّث باقي الـ sub-tree
+    // 🛡️ تقسيم الاشتراكات وعزل الوضعين: كل حقل في اشتراك مستقل ومقيّد بوضعه الفعلي
+    // حتى لا تعيد تعديلات العناصر الحرة رسم الكولاج والعكس، ولا يلوّث الزوم باقي الشجرة
     const mode = useEditorStore((s) => s.mode);
-    const elements = useEditorStore((s) => s.elements);
-    const slots = useEditorStore((s) => s.slots);
+    const elements = useEditorStore((s) => (s.mode === 'single' ? s.elements : EMPTY_ELEMENTS));
+    const slots = useEditorStore((s) => (s.mode === 'collage' ? s.slots : EMPTY_SLOTS));
     const selectedId = useEditorStore((s) => s.selectedId);
     const selectedIds = useEditorStore((s) => s.selectedIds);
-    const editingTextId = useEditorStore((s) => s.editingTextId);
+    const editingTextId = useEditorStore((s) => (s.mode === 'single' ? s.editingTextId : null));
     const canvasWidth = useEditorStore((s) => s.canvasWidth);
     const canvasHeight = useEditorStore((s) => s.canvasHeight);
     const showRuler = useEditorStore((s) => s.showRuler);
-    const template = useEditorStore((s) => s.template);
+    const template = useEditorStore((s) => (s.mode === 'single' ? s.template : null));
     const printSettings = useEditorStore((s) => s.printSettings);
-    const collageMargin = useEditorStore((s) => s.collageMargin);
-    const collageGap = useEditorStore((s) => s.collageGap);
-    const collageTemplate = useEditorStore((s) => s.collageTemplate);
+    const collageMargin = useEditorStore((s) => (s.mode === 'collage' ? s.collageMargin : 0));
+    const collageGap = useEditorStore((s) => (s.mode === 'collage' ? s.collageGap : 0));
+    const collageTemplate = useEditorStore((s) =>
+      s.mode === 'collage' ? s.collageTemplate : null,
+    );
 
     // 🧭 محرك Viewport الكانفاس الحقيقي (Option B: Full-Viewport Konva Stage)
     const {
@@ -698,47 +699,6 @@ export const EditorCanvas = React.memo(
                 collageTemplate={collageTemplate}
               />
 
-              {!printMode &&
-                mode === 'single' &&
-                elements.length === 0 &&
-                !isLoading &&
-                !isDraggingOverCanvas &&
-                (onOpenFile || onOpenTemplates) && (
-                  <div
-                    dir="rtl"
-                    className="absolute inset-0 z-(--z-canvas-overlay) flex items-center justify-center pointer-events-none p-4"
-                  >
-                    <div className="pointer-events-auto max-w-[290px] rounded-xl border border-border/70 bg-card/92 backdrop-blur-md shadow-fluent-8 px-5 py-4 text-center font-cairo">
-                      <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <ImageIcon aria-hidden="true" className="w-5 h-5" weight="duotone" />
-                      </div>
-                      <p className="text-sm font-bold text-foreground">مساحة عمل فارغة</p>
-                      <p className="mt-1 text-mini text-muted-foreground leading-relaxed">
-                        اسحب صوراً هنا أو ابدأ بإدراج صورة أو اختيار قالب
-                      </p>
-                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                        {onOpenFile && (
-                          <Button size="sm" onClick={onOpenFile} className="gap-1.5 cursor-pointer">
-                            <UploadSimple aria-hidden="true" className="w-3.5 h-3.5" />
-                            <span>إدراج صورة</span>
-                          </Button>
-                        )}
-                        {onOpenTemplates && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={onOpenTemplates}
-                            className="gap-1.5 cursor-pointer"
-                          >
-                            <SquaresFour aria-hidden="true" className="w-3.5 h-3.5" />
-                            <span>اختيار قالب</span>
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
               <CanvasContextMenu
                 contextMenu={contextMenu}
                 printMode={printMode}
@@ -927,7 +887,12 @@ export const EditorCanvas = React.memo(
         )}
 
         {cropElement?.imageSrc && (
-          <Suspense fallback={null}>
+          <WorkspaceLazyDialog
+            open={true}
+            onOpenChange={(open) => {
+              if (!open) setCropTarget(null);
+            }}
+          >
             <CropDialog
               open={true}
               onOpenChange={(open) => {
@@ -952,7 +917,7 @@ export const EditorCanvas = React.memo(
                 return committed;
               }}
             />
-          </Suspense>
+          </WorkspaceLazyDialog>
         )}
       </div>
     );

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -228,33 +229,42 @@ func compositeMaskRows(srcNRGBA *image.NRGBA, mask *image.Gray, srcW, startY, en
 	}
 }
 
-// ApplyMaskRaw يطبق بايتات القناع الثنائية مباشرة بدون أي فك تشفير Base64 (Zero-Overhead)
-func (s *ImageProcessorService) ApplyMaskRaw(localImagePath string, maskBytes []byte, maskW int, maskH int) (string, error) {
-	// 🛡️ رفض أبعاد قناع غير منطقية أو فيض حسابي (maskW*maskH)
+// maxImageProcessorSourcePixels سقف البكسلات المفكوكة لصورة المصدر (50MP ≈ 200MB NRGBA)
+// يُفرض عبر image.DecodeConfig قبل فك البكسلات للحماية من قنابل فك الضغط (OOM).
+const maxImageProcessorSourcePixels = int64(50 * 1024 * 1024)
+
+func validateMaskDimensions(maskBytes []byte, maskW, maskH int) error {
 	if maskW <= 0 || maskH <= 0 {
-		return "", fmt.Errorf("invalid mask dimensions: %dx%d", maskW, maskH)
+		return fmt.Errorf("invalid mask dimensions: %dx%d", maskW, maskH)
 	}
-	// 32MP كحد أقصى (≈128MB NRGBA)
 	const maxMaskPixels = int64(32 * 1024 * 1024)
 	if int64(maskW)*int64(maskH) > maxMaskPixels {
-		return "", fmt.Errorf("mask dimensions too large: %dx%d", maskW, maskH)
+		return fmt.Errorf("mask dimensions too large: %dx%d", maskW, maskH)
 	}
 	if int64(len(maskBytes)) != int64(maskW)*int64(maskH) {
-		return "", fmt.Errorf("mask bytes size mismatch: expected %d, got %d", maskW*maskH, len(maskBytes))
+		return fmt.Errorf("mask bytes size mismatch: expected %d, got %d", maskW*maskH, len(maskBytes))
 	}
+	return nil
+}
 
-	srcImg, err := s.LoadImage(localImagePath)
-	if err != nil {
+// ApplyMaskToLoadedImage يطبق بايتات القناع الثنائية على صورة مفكوكة مسبقاً دون إعادة قراءتها من القرص
+func (s *ImageProcessorService) ApplyMaskToLoadedImage(srcImg image.Image, maskBytes []byte, maskW int, maskH int) (string, error) {
+	if err := validateMaskDimensions(maskBytes, maskW, maskH); err != nil {
 		return "", err
 	}
+	if srcImg == nil {
+		return "", fmt.Errorf("source image is nil")
+	}
+	defer enterHeavyWork()()
+
 	mediaDir := s.mediaService.GetMediaDir()
 
 	srcBounds := srcImg.Bounds()
 	srcW, srcH := srcBounds.Dx(), srcBounds.Dy()
-
-	// سقف المصدر قبل أي نسخة: يمنع تضخيم الذاكرة لصور ضخمة
-	const maxSourcePixels = int64(50 * 1024 * 1024)
-	if int64(srcW)*int64(srcH) > maxSourcePixels {
+	if srcW <= 0 || srcH <= 0 {
+		return "", fmt.Errorf("invalid source image dimensions: %dx%d", srcW, srcH)
+	}
+	if int64(srcW)*int64(srcH) > maxImageProcessorSourcePixels {
 		return "", fmt.Errorf("source image too large: %dx%d", srcW, srcH)
 	}
 
@@ -300,6 +310,18 @@ func (s *ImageProcessorService) ApplyMaskRaw(localImagePath string, maskBytes []
 	return "/local-image/" + newName, nil
 }
 
+// ApplyMaskRaw يطبق بايتات القناع الثنائية مباشرة بدون أي فك تشفير Base64 (Zero-Overhead)
+func (s *ImageProcessorService) ApplyMaskRaw(localImagePath string, maskBytes []byte, maskW int, maskH int) (string, error) {
+	if err := validateMaskDimensions(maskBytes, maskW, maskH); err != nil {
+		return "", err
+	}
+	srcImg, err := s.LoadImage(localImagePath)
+	if err != nil {
+		return "", err
+	}
+	return s.ApplyMaskToLoadedImage(srcImg, maskBytes, maskW, maskH)
+}
+
 // ApplyMaskToImage يحافظ على التوافقية العكسية باستقبال Base64 وتوجيهه لمحرك البايتات المتوازي
 func (s *ImageProcessorService) ApplyMaskToImage(localImagePath string, maskBase64 string, maskW int, maskH int) (string, error) {
 	const maxMaskPixels = int64(32 * 1024 * 1024)
@@ -313,7 +335,8 @@ func (s *ImageProcessorService) ApplyMaskToImage(localImagePath string, maskBase
 	return s.ApplyMaskRaw(localImagePath, maskBytes, maskW, maskH)
 }
 
-// LoadImage يحمّل ويفك تشفير الصورة بأمان وموثوقية سواء كانت مساراً محلياً أو Base64
+// LoadImage يحمّل ويفك تشفير الصورة بأمان وموثوقية سواء كانت مساراً محلياً أو Base64،
+// مع فحص أبعاد الترويسة قبل الفك وتطبيع توجيه EXIF ليطابق فضاء العرض في المتصفح.
 func (s *ImageProcessorService) LoadImage(localImagePath string) (image.Image, error) {
 	mediaDir := s.mediaService.GetMediaDir()
 
@@ -322,7 +345,14 @@ func (s *ImageProcessorService) LoadImage(localImagePath string) (image.Image, e
 		if err != nil {
 			return nil, fmt.Errorf("decode source base64: %w", err)
 		}
-		img, err := imaging.Decode(bytes.NewReader(decodedSrc))
+		cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(decodedSrc))
+		if cfgErr != nil {
+			return nil, fmt.Errorf("decode source image header: %w", cfgErr)
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImageProcessorSourcePixels {
+			return nil, fmt.Errorf("source image dimensions invalid or too large: %dx%d", cfg.Width, cfg.Height)
+		}
+		img, err := imaging.Decode(bytes.NewReader(decodedSrc), imaging.AutoOrientation(true))
 		if err != nil {
 			return nil, fmt.Errorf("decode source image: %w", err)
 		}
@@ -344,9 +374,22 @@ func (s *ImageProcessorService) LoadImage(localImagePath string) (image.Image, e
 		return nil, fmt.Errorf("invalid image path: outside media directory")
 	}
 
-	if _, err := os.Stat(resolvedPath); err != nil {
+	f, err := os.Open(resolvedPath)
+	if err != nil {
 		return nil, fmt.Errorf("image file not found: %w", err)
 	}
+	defer f.Close()
 
-	return imaging.Open(resolvedPath)
+	cfg, _, cfgErr := image.DecodeConfig(f)
+	if cfgErr != nil {
+		return nil, fmt.Errorf("decode image header: %w", cfgErr)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImageProcessorSourcePixels {
+		return nil, fmt.Errorf("source image dimensions invalid or too large: %dx%d", cfg.Width, cfg.Height)
+	}
+	if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+		return nil, fmt.Errorf("rewind image file: %w", seekErr)
+	}
+
+	return imaging.Decode(f, imaging.AutoOrientation(true))
 }

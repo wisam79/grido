@@ -1,4 +1,6 @@
-import { Component, lazy, Suspense, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
+
+import { LogFrontendError } from '@bindings/grido/app';
 
 import { CrashRecoveryDialog } from '@/components/crash-recovery-dialog';
 import { KeyboardShortcutsDialog } from '@/components/editor/dialogs/keyboard-shortcuts-dialog';
@@ -56,7 +58,12 @@ export function DialogLazyFallback({
   onOpenChange,
   openerRef,
   failed = false,
-}: LazyDialogProps & { openerRef: RefObject<HTMLElement | null>; failed?: boolean }) {
+  onRetry,
+}: LazyDialogProps & {
+  openerRef: RefObject<HTMLElement | null>;
+  failed?: boolean;
+  onRetry?: () => void;
+}) {
   const title = failed ? 'تعذّر تحميل النافذة' : 'جاري التحميل ...';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -84,7 +91,7 @@ export function DialogLazyFallback({
         <DialogTitle className={failed ? undefined : 'sr-only'}>{title}</DialogTitle>
         {failed ? (
           <p role="alert" className="text-sm text-muted-foreground">
-            تعذّر فتح النافذة. أعد تحميل التطبيق للمحاولة مجدداً.
+            تعذّر فتح النافذة. يمكنك إعادة المحاولة أو إغلاق النافذة.
           </p>
         ) : (
           <div role="status" aria-label={title} className="space-y-3">
@@ -98,6 +105,11 @@ export function DialogLazyFallback({
           </div>
         )}
         <DialogFooter>
+          {failed && onRetry && (
+            <Button variant="default" onClick={onRetry}>
+              إعادة المحاولة
+            </Button>
+          )}
           <DialogClose asChild>
             <Button variant="outline">{failed ? 'إغلاق' : 'إلغاء'}</Button>
           </DialogClose>
@@ -107,15 +119,33 @@ export function DialogLazyFallback({
   );
 }
 
-class LazyDialogBoundary extends Component<{ fallback: ReactNode; children: ReactNode }> {
+class LazyDialogBoundary extends Component<
+  { fallback: ReactNode; resetKey?: number; children: ReactNode },
+  { failed: boolean }
+> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
+  componentDidUpdate(prevProps: { resetKey?: number }) {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo) {
     log.error('Failed to render a workspace dialog:', error, info.componentStack);
+    if (typeof LogFrontendError === 'function') {
+      void LogFrontendError(
+        'error',
+        `LazyDialogBoundary: ${error.message}`,
+        `${error.stack ?? ''}\n\nComponent Stack:\n${info.componentStack ?? ''}`,
+      ).catch((backendErr) => {
+        log.error('Failed to report dialog crash to backend:', backendErr);
+      });
+    }
   }
 
   render() {
@@ -123,20 +153,35 @@ class LazyDialogBoundary extends Component<{ fallback: ReactNode; children: Reac
   }
 }
 
-function WorkspaceLazyDialog({
+export function WorkspaceLazyDialog({
   open,
   onOpenChange,
   children,
 }: LazyDialogProps & { children: ReactNode }) {
   const [mounted, setMounted] = useState(open);
+  const [retryKey, setRetryKey] = useState(0);
+  const prevOpenRef = useRef(open);
   const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setRetryKey((k) => k + 1);
+    }
+    prevOpenRef.current = open;
+  }, [open]);
+
   // Load on first open, then leave the dialog mounted for its exit animation.
   if (open && !mounted) setMounted(true);
   if (!mounted) return null;
 
   const fallbackProps = { open, onOpenChange, openerRef };
   return (
-    <LazyDialogBoundary fallback={<DialogLazyFallback {...fallbackProps} failed />}>
+    <LazyDialogBoundary
+      resetKey={retryKey}
+      fallback={
+        <DialogLazyFallback {...fallbackProps} failed onRetry={() => setRetryKey((k) => k + 1)} />
+      }
+    >
       <Suspense fallback={<DialogLazyFallback {...fallbackProps} />}>{children}</Suspense>
     </LazyDialogBoundary>
   );

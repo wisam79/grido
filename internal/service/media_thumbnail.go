@@ -75,16 +75,12 @@ func (s *MediaService) EnsureThumbnail(
 		return ThumbnailResult{}, ErrThumbnailUnsupported
 	}
 
-	// فحص الترويسة فقط أولاً: يمنع تفكيك صورة ضخمة جداً لمجرد طلب مصغرة.
-	cfg, orientation, err := readImageConfig(resolved)
+	srcInfo, err := os.Stat(resolved)
 	if err != nil {
-		return ThumbnailResult{}, err
+		return ThumbnailResult{}, fmt.Errorf("stat source image: %w", err)
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 {
+	if srcInfo.IsDir() {
 		return ThumbnailResult{}, ErrThumbnailUnsupported
-	}
-	if int64(cfg.Width)*int64(cfg.Height) > maxThumbnailSourcePixels {
-		return ThumbnailResult{}, ErrThumbnailTooLarge
 	}
 
 	thumbExt := ".jpg"
@@ -96,14 +92,28 @@ func (s *MediaService) EnsureThumbnail(
 	thumbDir := filepath.Join(s.GetMediaDir(), thumbnailDirName)
 	thumbPath := filepath.Join(thumbDir, thumbName)
 
-	if fi, statErr := os.Stat(thumbPath); statErr == nil && fi.Size() > 0 {
+	// 🚀 مسار إصابة الكاش السريع: لا نفتح الصورة الأصلية ولا نفك ترويستها/EXIF
+	// طالما المصغرة موجودة وغير أقدم من الأصل (يتفادى عشرات فتحات القرص لكل مشروع).
+	if fi, statErr := os.Stat(thumbPath); statErr == nil && fi.Size() > 0 && !srcInfo.ModTime().After(fi.ModTime()) {
 		return ThumbnailResult{Path: thumbPath, ContentType: thumbnailContentType(thumbExt)}, nil
+	}
+
+	// فحص الترويسة فقط عند غياب المصغرة: يمنع تفكيك صورة ضخمة جداً لمجرد طلب مصغرة.
+	cfg, orientation, err := readImageConfig(resolved)
+	if err != nil {
+		return ThumbnailResult{}, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return ThumbnailResult{}, ErrThumbnailUnsupported
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxThumbnailSourcePixels {
+		return ThumbnailResult{}, ErrThumbnailTooLarge
 	}
 
 	// singleflight يمنع طلبين متزامنين من توليد نفس المصغرة مرتين. نعيد فحص
 	// القرص داخل الدالة لأن الطلب الثاني قد يصل بعد اكتمال الأول مباشرة.
 	v, err, _ := s.thumbnailGroup.Do(thumbPath, func() (any, error) {
-		if fi, statErr := os.Stat(thumbPath); statErr == nil && fi.Size() > 0 {
+		if fi, statErr := os.Stat(thumbPath); statErr == nil && fi.Size() > 0 && !srcInfo.ModTime().After(fi.ModTime()) {
 			return ThumbnailResult{Path: thumbPath, ContentType: thumbnailContentType(thumbExt)}, nil
 		}
 

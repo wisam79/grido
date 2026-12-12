@@ -119,6 +119,7 @@ func (s *BgRemovalService) Warmup() error {
 func (s *BgRemovalService) RemoveBackground(imageSrc string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer enterHeavyWork()()
 
 	if err := s.ensureInitialized(); err != nil {
 		return "", fmt.Errorf("ai engine not available: %w", err)
@@ -138,17 +139,20 @@ func (s *BgRemovalService) RemoveBackground(imageSrc string) (string, error) {
 	// 1. Resize input to 512x512
 	resizedImg := imaging.Resize(srcImg, 512, 512, imaging.Linear)
 
-	// 2. Prepare NCHW float32 tensor normalized to [-1.0, 1.0]
+	// 2. Prepare NCHW float32 tensor normalized to [-1.0, 1.0] directly from NRGBA slice
 	inSlice := s.inputTensor.GetData()
 	const planeSize = 512 * 512
+	pix := resizedImg.Pix
+	stride := resizedImg.Stride
 
 	for y := 0; y < 512; y++ {
 		rowOffset := y * 512
+		srcRow := y * stride
 		for x := 0; x < 512; x++ {
-			r, g, b, _ := resizedImg.At(x, y).RGBA()
-			r8 := float32(r >> 8)
-			g8 := float32(g >> 8)
-			b8 := float32(b >> 8)
+			off := srcRow + x*4
+			r8 := float32(pix[off])
+			g8 := float32(pix[off+1])
+			b8 := float32(pix[off+2])
 
 			pixelIdx := rowOffset + x
 			inSlice[0*planeSize+pixelIdx] = (r8 / 127.5) - 1.0
@@ -175,8 +179,8 @@ func (s *BgRemovalService) RemoveBackground(imageSrc string) (string, error) {
 		}
 	}
 
-	// 5. Delegate to ApplyMaskRaw for parallel compositing, spill suppression, and atomic persistence
-	return s.imageProc.ApplyMaskRaw(imageSrc, maskBytes, 512, 512)
+	// 5. Reuse the already-decoded srcImg directly (avoids decoding the full-res image twice)
+	return s.imageProc.ApplyMaskToLoadedImage(srcImg, maskBytes, 512, 512)
 }
 
 // Close frees all underlying ONNX tensors and sessions.

@@ -98,17 +98,16 @@ function MenuBarDropdown({ label, children }: { label: string; children: React.R
   );
 }
 
-export function DesktopMenuBar() {
+export const DesktopMenuBar = React.memo(function DesktopMenuBar() {
   const {
     mode,
     setMode,
     undo,
     redo,
-    history,
-    historyIndex,
-    selectedId,
-    selectedIds,
-    slots,
+    canUndo,
+    canRedo,
+    hasSelection,
+    hasUserGuides,
     moveSlotContentsBatch,
     updateSlotsBatch,
     setSelectedIds,
@@ -130,63 +129,61 @@ export function DesktopMenuBar() {
     setCanvasSize,
     addImageElementsBatch,
     setAccountModalOpen,
-    userGuides,
     showUserGuides,
     setShowUserGuides,
     clearUserGuides,
   } = useEditorStore(
-    useShallow((state) => ({
-      mode: state.mode,
-      setMode: state.setMode,
-      undo: state.undo,
-      redo: state.redo,
-      history: state.history,
-      historyIndex: state.historyIndex,
-      selectedId: state.selectedId,
-      selectedIds: state.selectedIds,
-      slots: state.slots,
-      moveSlotContentsBatch: state.moveSlotContentsBatch,
-      updateSlotsBatch: state.updateSlotsBatch,
-      setSelectedIds: state.setSelectedIds,
-      pushHistory: state.pushHistory,
-      duplicateElement: state.duplicateElement,
-      duplicateElements: state.duplicateElements,
-      removeElement: state.removeElement,
-      removeElements: state.removeElements,
-      selectAllElements: state.selectAllElements,
-      selectElement: state.selectElement,
-      showRuler: state.showRuler,
-      setShowRuler: state.setShowRuler,
-      showGrid: state.showGrid,
-      setShowGrid: state.setShowGrid,
-      collageShowCutLines: state.collageShowCutLines,
-      setCollageShowCutLines: state.setCollageShowCutLines,
-      canvasWidth: state.canvasWidth,
-      canvasHeight: state.canvasHeight,
-      setCanvasSize: state.setCanvasSize,
-      addImageElementsBatch: state.addImageElementsBatch,
-      setAccountModalOpen: state.setAccountModalOpen,
-      userGuides: state.userGuides,
-      showUserGuides: state.showUserGuides,
-      setShowUserGuides: state.setShowUserGuides,
-      clearUserGuides: state.clearUserGuides,
-    })),
+    useShallow((state) => {
+      let hasSel = false;
+      if (state.mode === 'collage') {
+        const ids =
+          state.selectedIds.length > 0
+            ? state.selectedIds
+            : state.selectedId
+              ? [state.selectedId]
+              : [];
+        hasSel =
+          ids.length > 0 &&
+          state.slots.some((slot) => ids.includes(slot.id) && Boolean(slot.imageSrc));
+      } else {
+        hasSel = Boolean(state.selectedId) || state.selectedIds.length > 0;
+      }
+      return {
+        mode: state.mode,
+        setMode: state.setMode,
+        undo: state.undo,
+        redo: state.redo,
+        canUndo: state.historyIndex > 0,
+        canRedo: state.historyIndex < state.history.length - 1,
+        hasSelection: hasSel,
+        hasUserGuides: state.userGuides.length > 0,
+        moveSlotContentsBatch: state.moveSlotContentsBatch,
+        updateSlotsBatch: state.updateSlotsBatch,
+        setSelectedIds: state.setSelectedIds,
+        pushHistory: state.pushHistory,
+        duplicateElement: state.duplicateElement,
+        duplicateElements: state.duplicateElements,
+        removeElement: state.removeElement,
+        removeElements: state.removeElements,
+        selectAllElements: state.selectAllElements,
+        selectElement: state.selectElement,
+        showRuler: state.showRuler,
+        setShowRuler: state.setShowRuler,
+        showGrid: state.showGrid,
+        setShowGrid: state.setShowGrid,
+        collageShowCutLines: state.collageShowCutLines,
+        setCollageShowCutLines: state.setCollageShowCutLines,
+        canvasWidth: state.canvasWidth,
+        canvasHeight: state.canvasHeight,
+        setCanvasSize: state.setCanvasSize,
+        addImageElementsBatch: state.addImageElementsBatch,
+        setAccountModalOpen: state.setAccountModalOpen,
+        showUserGuides: state.showUserGuides,
+        setShowUserGuides: state.setShowUserGuides,
+        clearUserGuides: state.clearUserGuides,
+      };
+    }),
   );
-
-  const canUndo = historyIndex > 0;
-  const canRedo = historyIndex < history.length - 1;
-  const selectedSlotIds =
-    mode === 'collage'
-      ? (selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : []).filter((id) =>
-          slots.some((slot) => slot.id === id),
-        )
-      : [];
-  const filledSelectedSlotIds = selectedSlotIds.filter((id) =>
-    Boolean(slots.find((slot) => slot.id === id)?.imageSrc),
-  );
-  const hasFilledSlotSelection = filledSelectedSlotIds.length > 0;
-  const hasSelection =
-    mode === 'collage' ? hasFilledSlotSelection : !!selectedId || selectedIds.length > 0;
 
   // Handle open directory directly
   const handleOpenDirectory = async () => {
@@ -423,14 +420,20 @@ export function DesktopMenuBar() {
         <DropdownMenuItem
           disabled={!hasSelection}
           onClick={() => {
-            if (mode === 'collage') {
-              const state = useEditorStore.getState();
+            const state = useEditorStore.getState();
+            const liveSelectedIds =
+              state.selectedIds.length > 0
+                ? state.selectedIds
+                : state.selectedId
+                  ? [state.selectedId]
+                  : [];
+            if (state.mode === 'collage') {
               const emptySlots = state.slots.filter((s) => !s.imageSrc);
               if (emptySlots.length === 0) {
                 toast.info('لا توجد خانات فارغة متاحة لتكرار الصورة');
                 return;
               }
-              const sourceSlots = filledSelectedSlotIds
+              const sourceSlots = liveSelectedIds
                 .map((id) => state.slots.find((s) => s.id === id))
                 .filter((s): s is NonNullable<typeof s> => Boolean(s?.imageSrc));
               moveSlotContentsBatch(
@@ -441,12 +444,8 @@ export function DesktopMenuBar() {
               );
               return;
             }
-            if (selectedIds.length > 0) {
-              if (selectedIds.length === 1) duplicateElement(selectedIds[0]);
-              else duplicateElements(selectedIds);
-            } else if (selectedId) {
-              duplicateElement(selectedId);
-            }
+            if (liveSelectedIds.length === 1) duplicateElement(liveSelectedIds[0]);
+            else if (liveSelectedIds.length > 1) duplicateElements(liveSelectedIds);
           }}
           className="gap-2.5 text-xs cursor-pointer rounded-md py-1.5"
         >
@@ -460,17 +459,26 @@ export function DesktopMenuBar() {
         <DropdownMenuItem
           disabled={!hasSelection}
           onClick={() => {
-            if (mode === 'collage') {
-              if (filledSelectedSlotIds.length === 0) return;
-              updateSlotsBatch(filledSelectedSlotIds, {
+            const state = useEditorStore.getState();
+            const targetIds =
+              state.selectedIds.length > 0
+                ? state.selectedIds
+                : state.selectedId
+                  ? [state.selectedId]
+                  : [];
+            if (state.mode === 'collage') {
+              const filledIds = targetIds.filter((id) =>
+                Boolean(state.slots.find((slot) => slot.id === id)?.imageSrc),
+              );
+              if (filledIds.length === 0) return;
+              updateSlotsBatch(filledIds, {
                 imageSrc: undefined,
                 originalImageSrc: undefined,
               });
               pushHistory();
               return;
             }
-            const { elements } = useEditorStore.getState();
-            const targetIds = selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
+            const { elements } = state;
             const lockedCount = targetIds.filter(
               (id) => elements.find((el) => el.id === id)?.locked,
             ).length;
@@ -634,7 +642,7 @@ export function DesktopMenuBar() {
           {showUserGuides && <Check weight="bold" className="w-3.5 h-3.5 text-primary shrink-0" />}
         </DropdownMenuItem>
 
-        {userGuides.length > 0 && (
+        {hasUserGuides && (
           <DropdownMenuItem
             onClick={clearUserGuides}
             className="gap-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer rounded-md py-1.5"
@@ -831,4 +839,4 @@ export function DesktopMenuBar() {
       </AlertDialog>
     </div>
   );
-}
+});

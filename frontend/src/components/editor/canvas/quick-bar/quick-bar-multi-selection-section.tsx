@@ -26,14 +26,13 @@ export const QuickBarMultiSelectionSection = React.memo(function QuickBarMultiSe
   selectedIds,
   tooltipSide = 'bottom',
 }: QuickBarMultiSelectionSectionProps) {
-  const { mode, elements, distributeSelectedElements } = useEditorStore(
+  const { mode, canMaskWithShape, distributeSelectedElements } = useEditorStore(
     useShallow((s) => ({
       mode: s.mode,
-      elements: s.elements,
+      canMaskWithShape: s.mode === 'single' && Boolean(getImageShapePair(s.elements, selectedIds)),
       distributeSelectedElements: s.distributeSelectedElements,
     })),
   );
-  const canMaskWithShape = mode === 'single' && Boolean(getImageShapePair(elements, selectedIds));
   const canDistribute = mode === 'single' && selectedIds.length >= 3;
   const hasActions = canMaskWithShape || canDistribute;
   const { isMasking, triggerMaskImageWithShape } = useImageShapeMaskAction();

@@ -25,6 +25,7 @@ type mediaCleanupWorker struct {
 
 var (
 	cleanupMu     sync.Mutex
+	cleanupExecMu sync.Mutex
 	activeCleanup *mediaCleanupWorker
 )
 
@@ -112,6 +113,7 @@ func StopCleanupUnusedMedia() {
 type elementJSONStruct struct {
 	ImageSrc         string `json:"imageSrc"`
 	OriginalImageSrc string `json:"originalImageSrc"`
+	FillImageSrc     string `json:"fillImageSrc"`
 }
 
 type slotJSONStruct struct {
@@ -147,6 +149,10 @@ func collectImageFilenames(elementsStr, slotsStr string, referenced map[string]b
 				}
 				if el.OriginalImageSrc != "" {
 					filename := filepath.Base(filepath.Clean(el.OriginalImageSrc))
+					referenced[filename] = true
+				}
+				if el.FillImageSrc != "" {
+					filename := filepath.Base(filepath.Clean(el.FillImageSrc))
 					referenced[filename] = true
 				}
 			}
@@ -239,9 +245,25 @@ func collectAutosaveReferences(appDir string, referenced map[string]bool) error 
 			Slots    []slotJSONStruct    `json:"slots"`
 		}
 		if err := json.Unmarshal(autosaveBytes, &autosaveData); err == nil {
-			elemsBytes, _ := json.Marshal(autosaveData.Elements)
-			slotsBytes, _ := json.Marshal(autosaveData.Slots)
-			collectImageFilenames(string(elemsBytes), string(slotsBytes), referenced)
+			for _, el := range autosaveData.Elements {
+				if el.ImageSrc != "" {
+					referenced[filepath.Base(filepath.Clean(el.ImageSrc))] = true
+				}
+				if el.OriginalImageSrc != "" {
+					referenced[filepath.Base(filepath.Clean(el.OriginalImageSrc))] = true
+				}
+				if el.FillImageSrc != "" {
+					referenced[filepath.Base(filepath.Clean(el.FillImageSrc))] = true
+				}
+			}
+			for _, slot := range autosaveData.Slots {
+				if slot.ImageSrc != "" {
+					referenced[filepath.Base(filepath.Clean(slot.ImageSrc))] = true
+				}
+				if slot.OriginalImageSrc != "" {
+					referenced[filepath.Base(filepath.Clean(slot.OriginalImageSrc))] = true
+				}
+			}
 			extractImagesFromText(string(autosaveBytes), referenced)
 		} else {
 			return fmt.Errorf("corrupt autosave.json encountered: %w", err)
@@ -432,6 +454,8 @@ func runCleanupMedia() {
 			slog.Error("Recovered from panic in runCleanupMedia execution", "error", r)
 		}
 	}()
+	cleanupExecMu.Lock()
+	defer cleanupExecMu.Unlock()
 
 	dbMu.RLock()
 	db := dbInstance
@@ -458,6 +482,9 @@ func runCleanupMedia() {
 
 // CleanUnusedMediaNow يقوم بالتنظيف اليدوي الفوري لجميع الوسائط غير المستخدمة وإعادة إحصائيات ما تم تنظيفه
 func CleanUnusedMediaNow() (cleanedCount int, freedBytes int64, err error) {
+	cleanupExecMu.Lock()
+	defer cleanupExecMu.Unlock()
+
 	dbMu.RLock()
 	db := dbInstance
 	dbMu.RUnlock()
@@ -529,6 +556,9 @@ func CleanUnusedMediaNow() (cleanedCount int, freedBytes int64, err error) {
 // EmptyMediaTrash يقوم بالحذف النهائي لكافة الملفات الموجودة في سلة وسائط التطبيق (MediaTrash)
 // ويحرر المساحة الحقيقية على القرص فورياً مع إعادة عدد الملفات والبايتات المحررة
 func EmptyMediaTrash() (deletedCount int, freedBytes int64, err error) {
+	cleanupExecMu.Lock()
+	defer cleanupExecMu.Unlock()
+
 	appDir := utils.GetAppDir()
 	trashDir := filepath.Join(appDir, "MediaTrash")
 

@@ -242,5 +242,44 @@ func TestEnsureThumbnail_ContextCancellation(t *testing.T) {
 	if _, err := svc.EnsureThumbnail(ctx, "/local-image/"+originalName, 128); err == nil {
 		t.Fatal("expected cancellation error")
 	}
-	_ = time.Now()
+}
+
+func TestEnsureThumbnail_RegeneratesWhenSourceIsNewer(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("GRIDO_APP_DIR", tempDir)
+
+	svc := NewMediaService()
+	mediaDir := svc.GetMediaDir()
+	originalName := "img_refresh.png"
+	originalPath := filepath.Join(mediaDir, originalName)
+	writeTestPNG(t, originalPath, 200, 100)
+
+	first, err := svc.EnsureThumbnail(context.Background(), "/local-image/"+originalName, 128)
+	if err != nil {
+		t.Fatalf("EnsureThumbnail initial: %v", err)
+	}
+
+	// استبدال الأصل بصورة بأبعاد عمودية وأحدث زمنياً من المصغرة المخزنة
+	writeTestPNG(t, originalPath, 100, 200)
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(originalPath, future, future); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+
+	second, err := svc.EnsureThumbnail(context.Background(), "/local-image/"+originalName, 128)
+	if err != nil {
+		t.Fatalf("EnsureThumbnail after update: %v", err)
+	}
+	f, err := os.Open(second.Path)
+	if err != nil {
+		t.Fatalf("open updated thumb: %v", err)
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		t.Fatalf("decode updated thumb: %v", err)
+	}
+	if cfg.Width != 64 || cfg.Height != 128 {
+		t.Fatalf("expected regenerated portrait thumbnail 64x128, got %dx%d (first=%s)", cfg.Width, cfg.Height, first.Path)
+	}
 }

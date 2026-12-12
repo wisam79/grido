@@ -116,6 +116,12 @@ func (l *AIRateLimiter) Reserve(key string, limit int) error {
 	l.loadLocked()
 
 	today := aiUsageDayKey(aiLimiterClock())
+	// تنظيف أيام الاستخدام المنقضية لمنع تضخم الخريطة وملف ai_rate_limits.json
+	for k, existing := range l.usage {
+		if existing == nil || existing.ResetDay != today {
+			delete(l.usage, k)
+		}
+	}
 	entry, exists := l.usage[key]
 	if !exists || entry.ResetDay != today {
 		entry = &AIRateEntry{Count: 0, ResetDay: today}
@@ -276,12 +282,25 @@ func resolveUserInfoForToken(ctx context.Context, tokenHash string, token string
 	}
 
 	if cacheable {
+		now := time.Now()
 		userPlanCacheMu.Lock()
+		for k, existing := range userPlanCache {
+			if !now.Before(existing.expires) {
+				delete(userPlanCache, k)
+			}
+		}
+		// سقف أمان صلب (64 إدخالاً) لمنع النمو غير المحدود مع تجدد توكنات JWT
+		if len(userPlanCache) >= 64 {
+			for k := range userPlanCache {
+				delete(userPlanCache, k)
+				break
+			}
+		}
 		userPlanCache[tokenHash] = userPlanCacheEntry{
 			userID:  userID,
 			plan:    plan,
 			limit:   limit,
-			expires: time.Now().Add(userPlanCacheTTL),
+			expires: now.Add(userPlanCacheTTL),
 		}
 		userPlanCacheMu.Unlock()
 	}
@@ -620,6 +639,20 @@ func (s *AIService) enhanceImageWithAI(ctx context.Context, base64Image string, 
 		f, err := os.Open(realPath)
 		if err != nil {
 			return "", fmt.Errorf("open local image: %w", err)
+		}
+		// 🛡️ فحص أبعاد الترويسة قبل الفك الكامل لمنع قنابل فك الضغط (OOM) على مسار الملفات المحلية
+		cfg, _, cfgErr := image.DecodeConfig(aiContextReader{ctx, io.LimitReader(f, MaxFileSize+1)})
+		if cfgErr != nil {
+			_ = f.Close()
+			return "", fmt.Errorf("decode local image header: %w", cfgErr)
+		}
+		if capErr := checkDecodedPixelCap(cfg, filepath.Base(realPath)); capErr != nil {
+			_ = f.Close()
+			return "", capErr
+		}
+		if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+			_ = f.Close()
+			return "", fmt.Errorf("rewind local image: %w", seekErr)
 		}
 		img, decodeErr := imaging.Decode(aiContextReader{ctx, io.LimitReader(f, MaxFileSize+1)}, imaging.AutoOrientation(true))
 		closeErr := f.Close()

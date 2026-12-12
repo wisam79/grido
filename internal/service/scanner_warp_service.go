@@ -140,6 +140,7 @@ func (s *ScannerWarpService) WarpFromMediaContext(ctx context.Context, req Scann
 		return nil, err
 	}
 	defer releaseScannerWarp()
+	defer enterHeavyWork()()
 	if err := checkScannerWarpContext(ctx); err != nil {
 		return nil, err
 	}

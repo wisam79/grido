@@ -64,24 +64,37 @@ export const ToolbarSelectionTools = React.memo(function ToolbarSelectionTools()
             : state.selectedId
               ? [state.selectedId]
               : [];
-        const hasSel = activeIds.length > 0;
+        if (activeIds.length === 0) {
+          return {
+            hasSelection: false,
+            isImageSelected: false,
+            isSlotSelection: false,
+            hasSlotImage: false,
+            canGroup: false,
+            canUngroup: false,
+          };
+        }
+        if (state.mode === 'collage') {
+          const selectedSlots = (state.slots ?? []).filter((slot) => activeIds.includes(slot.id));
+          const slotSelection = selectedSlots.length > 0;
+          const hasImg = slotSelection && selectedSlots.some((slot) => !!slot.imageSrc);
+          return {
+            hasSelection: true,
+            isImageSelected: hasImg,
+            isSlotSelection: slotSelection,
+            hasSlotImage: hasImg,
+            canGroup: false,
+            canUngroup: false,
+          };
+        }
         const selectedElements = state.elements.filter((element) => activeIds.includes(element.id));
-        const selectedSlots = (state.slots ?? []).filter((slot) => activeIds.includes(slot.id));
-        const slotSelection =
-          state.mode === 'collage' && selectedElements.length === 0 && selectedSlots.length > 0;
-        const isImg =
-          selectedElements.some((el) => el.type === 'image') ||
-          (slotSelection && selectedSlots.some((slot) => !!slot.imageSrc));
-
-        const hasGroup = selectedElements.some((el) => el.groupId);
-
         return {
-          hasSelection: hasSel,
-          isImageSelected: isImg,
-          isSlotSelection: slotSelection,
-          hasSlotImage: slotSelection && selectedSlots.some((slot) => !!slot.imageSrc),
-          canGroup: !slotSelection && activeIds.length >= 2,
-          canUngroup: hasGroup,
+          hasSelection: true,
+          isImageSelected: selectedElements.some((el) => el.type === 'image'),
+          isSlotSelection: false,
+          hasSlotImage: false,
+          canGroup: activeIds.length >= 2,
+          canUngroup: selectedElements.some((el) => Boolean(el.groupId)),
         };
       }),
     );

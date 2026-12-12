@@ -16,10 +16,12 @@ import { KonvaOverlayLayer } from './layers/konva-overlay-layer';
 import { KonvaSingleLayer } from './layers/konva-single-layer';
 
 import type { SnapGuide } from '@/lib/canvas/snap-utils';
-import type { CanvasElement } from '@/lib/editor-store';
+import type { CanvasElement, CanvasSlot } from '@/lib/editor-store';
 import type { KonvaEventObject } from 'konva/lib/Node';
 
 import '@/lib/filters/custom-filters';
+
+const EMPTY_COLLAGE_SLOTS: CanvasSlot[] = [];
 
 interface KonvaCanvasProps {
   viewportW: number;
@@ -168,17 +170,31 @@ export const KonvaCanvas = React.memo(
     const { showColumns, columnsCount, columnsColor, columnsMargin, columnsGutter } = columns;
 
     const collage = useEditorStore(
-      useShallow((s) => ({
-        slots: s.slots,
-        collageGap: s.collageGap,
-        collageMargin: s.collageMargin,
-        collageTemplate: s.collageTemplate,
-        collageRadius: s.collageRadius,
-        collageShowCutLines: s.collageShowCutLines,
-        collageShowEndCutLine: s.collageShowEndCutLine,
-        collageStrokeWidth: s.collageStrokeWidth,
-        collageStrokeColor: s.collageStrokeColor,
-      })),
+      useShallow((s) =>
+        s.mode === 'collage'
+          ? {
+              slots: s.slots,
+              collageGap: s.collageGap,
+              collageMargin: s.collageMargin,
+              collageTemplate: s.collageTemplate,
+              collageRadius: s.collageRadius,
+              collageShowCutLines: s.collageShowCutLines,
+              collageShowEndCutLine: s.collageShowEndCutLine,
+              collageStrokeWidth: s.collageStrokeWidth,
+              collageStrokeColor: s.collageStrokeColor,
+            }
+          : {
+              slots: EMPTY_COLLAGE_SLOTS,
+              collageGap: 0,
+              collageMargin: 0,
+              collageTemplate: null,
+              collageRadius: 0,
+              collageShowCutLines: false,
+              collageShowEndCutLine: false,
+              collageStrokeWidth: 0,
+              collageStrokeColor: '',
+            },
+      ),
     );
     const {
       slots,

@@ -1,5 +1,7 @@
-import { lazy, useState, useEffect, useRef, Suspense } from 'react';
+import { lazy, useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
+
+import { WorkspaceLazyDialog } from '@/components/editor/workspace/app-dialogs-host';
 
 import {
   AlertDialog,
@@ -67,13 +69,10 @@ async function mapWithConcurrency<T, R>(
 export function ToolbarFileOps() {
   const [isClearAlertOpen, setIsClearAlertOpen] = useState(false);
   const [isProjectsOpen, setIsProjectsOpen] = useState(false);
-  const [projectsMounted, setProjectsMounted] = useState(false);
   const [projectsTab, setProjectsTab] = useState<'save' | 'list'>('save');
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false);
   const [isBatchInsertOpen, setIsBatchInsertOpen] = useState(false);
-  const [batchMounted, setBatchMounted] = useState(false);
   const [isPhoneBridgeOpen, setIsPhoneBridgeOpen] = useState(false);
-  const [phoneBridgeMounted, setPhoneBridgeMounted] = useState(false);
   const isPhoneBridgeRunning = usePhoneBridgeStore((s) => s.isRunning);
   const phoneBridgePairedDevice = usePhoneBridgeStore((s) => s.pairedDevice);
   const phoneBridgeReceivedCount = usePhoneBridgeStore((s) => s.receivedCount);
@@ -83,15 +82,12 @@ export function ToolbarFileOps() {
       const customEvent = e as CustomEvent<{ tab?: 'save' | 'list' }> | undefined;
       const targetTab = customEvent?.detail?.tab || 'save';
       setProjectsTab(targetTab);
-      setProjectsMounted(true);
       setIsProjectsOpen(true);
     };
     const openBatch = () => {
-      setBatchMounted(true);
       setIsBatchInsertOpen(true);
     };
     const openPhoneBridge = () => {
-      setPhoneBridgeMounted(true);
       setIsPhoneBridgeOpen(true);
     };
     // طلب المسح من قائمة «المزيد» في الشريط — نافذة التأكيد تبقى ملكاً لهذا المكوّن
@@ -251,7 +247,6 @@ export function ToolbarFileOps() {
               variant="ghost"
               size="icon"
               onClick={() => {
-                setBatchMounted(true);
                 setIsBatchInsertOpen(true);
               }}
               data-testid="toolbar-batch-insert"
@@ -273,7 +268,6 @@ export function ToolbarFileOps() {
               variant="ghost"
               size="icon"
               onClick={() => {
-                setPhoneBridgeMounted(true);
                 setIsPhoneBridgeOpen(true);
               }}
               data-testid="toolbar-phone-bridge"
@@ -305,7 +299,6 @@ export function ToolbarFileOps() {
             size="icon"
             onClick={() => {
               setProjectsTab('list');
-              setProjectsMounted(true);
               setIsProjectsOpen(true);
             }}
             data-testid="toolbar-projects"
@@ -315,29 +308,23 @@ export function ToolbarFileOps() {
             <Folders className="w-4 h-4" />
           </Button>
         </TooltipBtn>
-        {projectsMounted && (
-          <Suspense fallback={null}>
-            <ProjectsDialog
-              open={isProjectsOpen}
-              onOpenChange={setIsProjectsOpen}
-              defaultTab={projectsTab}
-            />
-          </Suspense>
-        )}
+        <WorkspaceLazyDialog open={isProjectsOpen} onOpenChange={setIsProjectsOpen}>
+          <ProjectsDialog
+            open={isProjectsOpen}
+            onOpenChange={setIsProjectsOpen}
+            defaultTab={projectsTab}
+          />
+        </WorkspaceLazyDialog>
 
         {/* نافذة الإدراج المتعدد الذكي */}
-        {batchMounted && (
-          <Suspense fallback={null}>
-            <BatchInsertDialog open={isBatchInsertOpen} onOpenChange={setIsBatchInsertOpen} />
-          </Suspense>
-        )}
+        <WorkspaceLazyDialog open={isBatchInsertOpen} onOpenChange={setIsBatchInsertOpen}>
+          <BatchInsertDialog open={isBatchInsertOpen} onOpenChange={setIsBatchInsertOpen} />
+        </WorkspaceLazyDialog>
 
         {/* نافذة جسر كاميرا الهاتف اللاسلكي */}
-        {phoneBridgeMounted && (
-          <Suspense fallback={null}>
-            <PhoneBridgeDialog open={isPhoneBridgeOpen} onOpenChange={setIsPhoneBridgeOpen} />
-          </Suspense>
-        )}
+        <WorkspaceLazyDialog open={isPhoneBridgeOpen} onOpenChange={setIsPhoneBridgeOpen}>
+          <PhoneBridgeDialog open={isPhoneBridgeOpen} onOpenChange={setIsPhoneBridgeOpen} />
+        </WorkspaceLazyDialog>
       </div>
 
       {/* مسح مساحة العمل — انتقل زره إلى قائمة «المزيد» (grido:clear-canvas-request)،

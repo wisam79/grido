@@ -131,6 +131,55 @@ func TestImageProcessor_ApplyMaskToImage_ValidMaskAndDefringe(t *testing.T) {
 	}
 }
 
+func TestImageProcessor_LoadImage_ExifAutoOrientationAndLoadedMask(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("GRIDO_APP_DIR", tempDir)
+
+	mediaSvc := NewMediaService()
+	procSvc := NewImageProcessorService(mediaSvc)
+	mediaDir := mediaSvc.GetMediaDir()
+
+	fixture1, err := os.ReadFile(filepath.Join("testdata", "scanner_warp", "exif", "orientation_1.jpg"))
+	if err != nil {
+		t.Fatalf("read orientation_1 fixture: %v", err)
+	}
+	fixture6, err := os.ReadFile(filepath.Join("testdata", "scanner_warp", "exif", "orientation_6.jpg"))
+	if err != nil {
+		t.Fatalf("read orientation_6 fixture: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(mediaDir, "orient1.jpg"), fixture1, 0o644); err != nil {
+		t.Fatalf("write orient1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "orient6.jpg"), fixture6, 0o644); err != nil {
+		t.Fatalf("write orient6: %v", err)
+	}
+
+	img1, err := procSvc.LoadImage("/local-image/orient1.jpg")
+	if err != nil {
+		t.Fatalf("LoadImage orient1: %v", err)
+	}
+	img6, err := procSvc.LoadImage("/local-image/orient6.jpg")
+	if err != nil {
+		t.Fatalf("LoadImage orient6: %v", err)
+	}
+
+	// orientation_6.jpg مخزنة خاماً بنفس أبعاد orientation_1.jpg (64x48) مع وسم تدوير 90°،
+	// فبعد AutoOrientation تصبح أبعادها المعروضة مقلوبة (48x64).
+	if img6.Bounds().Dx() != img1.Bounds().Dy() || img6.Bounds().Dy() != img1.Bounds().Dx() {
+		t.Fatalf("expected EXIF-6 dimensions to swap orient1: orient1=%dx%d vs orient6=%dx%d",
+			img1.Bounds().Dx(), img1.Bounds().Dy(), img6.Bounds().Dx(), img6.Bounds().Dy())
+	}
+
+	outPath, err := procSvc.ApplyMaskToLoadedImage(img6, []byte{255, 255, 255, 255}, 2, 2)
+	if err != nil {
+		t.Fatalf("ApplyMaskToLoadedImage failed: %v", err)
+	}
+	if outPath == "" {
+		t.Fatal("expected non-empty output path from ApplyMaskToLoadedImage")
+	}
+}
+
 func BenchmarkResizeGrayLinear(b *testing.B) {
 	const dim = 2000
 	src := image.NewGray(image.Rect(0, 0, dim, dim))

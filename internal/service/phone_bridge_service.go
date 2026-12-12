@@ -488,6 +488,7 @@ func (s *PhoneBridgeService) Stop() error {
 
 	// زيادة الجيل تُبطل فورًا أي معالج رفع/سحب أثناء الطيران قبل أي التزام أو بثّ
 	s.generation++
+	s.processedCloudFiles.Clear()
 	s.mu.Unlock()
 
 	if srv == nil {
@@ -848,8 +849,15 @@ func (s *PhoneBridgeService) downloadAndSaveCloudPhoto(ctx context.Context, obje
 		return errors.New("invalid arguments or credentials")
 	}
 
-	// تفادي المعالجة المزدوجة بين WebSocket والـ Polling الاحتياطي
-	if _, loaded := s.processedCloudFiles.LoadOrStore(objectPath, time.Now()); loaded {
+	// تفادي المعالجة المزدوجة بين WebSocket والـ Polling الاحتياطي مع تقليم الإدخالات القديمة
+	now := time.Now()
+	s.processedCloudFiles.Range(func(k, v any) bool {
+		if ts, ok := v.(time.Time); ok && now.Sub(ts) > 10*time.Minute {
+			s.processedCloudFiles.Delete(k)
+		}
+		return true
+	})
+	if _, loaded := s.processedCloudFiles.LoadOrStore(objectPath, now); loaded {
 		return nil
 	}
 
@@ -1025,10 +1033,12 @@ func (s *PhoneBridgeService) startRealtimeSync(ctx context.Context, sessionToken
 
 		if err != nil {
 			slog.Debug("Phone bridge realtime dial failed, retrying", "error", err, "backoff", backoff)
+			retryTimer := time.NewTimer(backoff)
 			select {
 			case <-ctx.Done():
+				retryTimer.Stop()
 				return
-			case <-time.After(backoff):
+			case <-retryTimer.C:
 				if backoff < 10*time.Second {
 					backoff *= 2
 				}

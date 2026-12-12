@@ -19,15 +19,18 @@ import { openImageFileDialog, persistPickedImage } from '@/lib/io/file-dialog-ut
 import { ensureSlotCompatibleSource } from '@/lib/io/svg-slot-compat';
 import { isAutoFillGridEnabled } from '@/lib/local-prefs';
 import { createLogger } from '@/lib/logger';
+import { getSelectionElements } from '@/lib/selection-properties';
 
 import { useCanvasOverlayHost } from './canvas-overlay-host';
 import { QuickBarElementSection } from './quick-bar/quick-bar-element-section';
 import { QuickBarMultiSelectionSection } from './quick-bar/quick-bar-multi-selection-section';
 import { QuickBarSlotSection } from './quick-bar/quick-bar-slot-section';
 
-import type { CanvasElement } from '@/lib/store/types';
+import type { CanvasElement, CanvasSlot } from '@/lib/store/types';
 
 const logger = createLogger('canvas-quick-bar');
+const EMPTY_ELEMENTS: CanvasElement[] = [];
+const EMPTY_SLOTS: CanvasSlot[] = [];
 
 /**
  * CanvasQuickBar — الشريط السريع العائم **فوق العنصر المحدد** داخل ورقة الكانفاس.
@@ -95,8 +98,6 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
     mode,
     selectedId,
     selectedIds,
-    elements,
-    slots,
     canvasWidth,
     canvasHeight,
     collageMargin,
@@ -111,18 +112,29 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
       mode: state.mode,
       selectedId: state.selectedId,
       selectedIds: state.selectedIds,
-      elements: state.elements,
-      slots: state.slots,
       canvasWidth: state.canvasWidth,
       canvasHeight: state.canvasHeight,
-      collageMargin: state.collageMargin,
-      collageGap: state.collageGap,
-      collageTemplate: state.collageTemplate,
+      collageMargin: state.mode === 'collage' ? state.collageMargin : 0,
+      collageGap: state.mode === 'collage' ? state.collageGap : 0,
+      collageTemplate: state.mode === 'collage' ? state.collageTemplate : null,
       showRuler: state.showRuler,
       setSlotImage: state.setSlotImage,
       fillAllSlots: state.fillAllSlots,
       selectElement: state.selectElement,
     })),
+  );
+  // اشتراك انتقائي بالعناصر المحددة فقط في الوضع الحر، وبالخانات فقط عند وجود تحديد في الكولاج
+  const selectedElements = useEditorStore(
+    useShallow((state) =>
+      state.mode === 'single' && (state.selectedId || state.selectedIds.length > 0)
+        ? getSelectionElements(state.elements, state.selectedIds, state.selectedId)
+        : EMPTY_ELEMENTS,
+    ),
+  );
+  const slots = useEditorStore((state) =>
+    state.mode === 'collage' && (state.selectedId || state.selectedIds.length > 0)
+      ? state.slots
+      : EMPTY_SLOTS,
   );
 
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false);
@@ -263,7 +275,10 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
   const isEditingText = useEditorStore((s) => Boolean(s.editingTextId));
 
   const selectedSlot = mode === 'collage' ? slots?.find((s) => s.id === selectedId) : undefined;
-  const selectedElement = mode === 'single' ? elements.find((e) => e.id === selectedId) : undefined;
+  const selectedElement =
+    mode === 'single'
+      ? (selectedElements.find((e) => e.id === selectedId) ?? selectedElements[0])
+      : undefined;
 
   const hasSlotSection = Boolean(selectedSlot) && selectedIds.length <= 1;
   const hasElementSection = Boolean(selectedElement) && selectedIds.length <= 1;
@@ -416,8 +431,7 @@ export const CanvasQuickBar = React.memo(function CanvasQuickBar({
       }
     }
   } else if (mode === 'single') {
-    const ids = selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
-    const chosen = elements.filter((e) => ids.includes(e.id));
+    const chosen = selectedElements;
     if (chosen.length > 0 && canvasWidth > 0 && canvasHeight > 0) {
       const cw = canvasBox.width;
       const ch = canvasBox.height;

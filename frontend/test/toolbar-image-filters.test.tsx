@@ -81,4 +81,18 @@ describe('ImageFiltersPopover', () => {
     ]);
     expect(state.history).toHaveLength(2);
   });
+
+  it('uses lightweight 128px thumbnails for local media filter tiles with fallback on error', () => {
+    useEditorStore.setState({
+      elements: [{ ...image, imageSrc: '/local-image/img_123.jpg' }],
+    });
+    popover();
+    fireEvent.click(screen.getByRole('button', { name: 'المرشحات' }));
+    const grayscaleBtn = screen.getByTitle('تدرج رمادي').closest('button')!;
+    const imgEl = grayscaleBtn.querySelector('img')!;
+    expect(imgEl.getAttribute('src')).toBe('/local-image/thumb/img_123.jpg?w=128');
+
+    fireEvent.error(imgEl);
+    expect(imgEl.getAttribute('src')).toBe('/local-image/img_123.jpg');
+  });
 });

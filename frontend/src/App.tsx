@@ -430,12 +430,7 @@ export default function App() {
               }
               canvasContent={
                 <ErrorBoundary>
-                  <EditorCanvas
-                    onOpenFile={() =>
-                      window.dispatchEvent(new CustomEvent(WORKSPACE_EVENTS.openFileDialog))
-                    }
-                    onOpenTemplates={() => panelsHook.openPanel('templates')}
-                  />
+                  <EditorCanvas />
                 </ErrorBoundary>
               }
               floatingFeedback={
